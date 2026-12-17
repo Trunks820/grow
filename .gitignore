@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.log
+/.local/
+/dist/
+/artifacts/
+/work/
+**/__pycache__/

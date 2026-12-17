@@ -1,0 +1,137 @@
+name: Build Daysill previews
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  mac:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile menu bar app and verify signature
+        run: /bin/bash macos/build.sh dist
+      - name: Check archive for this architecture
+        run: |
+          cd dist
+          shasum -a 256 -c *-macos-${{ matrix.arch }}.sha256
+          unzip -tq *-macos-${{ matrix.arch }}.zip
+      - name: Exercise project discovery and saving in WKWebView, then reopen the packaged app
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/daysill.XXXXXXXX")"
+          export DAYSILL_DATA_DIR="$scratch/profile" DAYSILL_STARTUP_LOG=1
+          export CODEX_HOME="$scratch/codex" CLAUDE_CONFIG_DIR="$scratch/claude"
+          project="$scratch/preview-project"
+          sessions="$CODEX_HOME/sessions/$(date -u +%Y/%m/%d)"
+          mkdir -p "$project" "$sessions" "$DAYSILL_DATA_DIR"
+          id=11111111-1111-4111-8111-111111111111
+          when="$(date -u +%FT%TZ)"
+          cat > "$sessions/rollout-preview-$id.jsonl" <<EOF
+          {"type":"session_meta","payload":{"id":"$id","cwd":"$project"}}
+          {"type":"response_item","timestamp":"$when","payload":{"role":"user","type":"message","content":[{"type":"input_text","text":"Verify the sample export."}]}}
+          EOF
+
+          # Drive real controls in a disposable copy. Leave the release ZIP,
+          # native bridge, fetch implementation and all server checks untouched.
+          copy="$scratch/Daysill.app"
+          ditto dist/Daysill.app "$copy"
+          cat >> "$copy/Contents/Resources/app/app.js" <<'JS'
+
+          void (async()=>{
+            const click=async selector=>{
+              for(let n=0;n<150;n++){
+                const el=document.querySelector(selector);
+                if(el&&!el.disabled){el.click();return;}
+                await new Promise(resolve=>setTimeout(resolve,100));
+              }
+              throw Error('Missing setup control: '+selector);
+            };
+            await click('#begin-setup');
+            await click('[data-tool="codex"]');
+            await click('#sources-reload');
+            await click('.setup:has(#detection-result:not(:empty)):has([data-tool="codex"]:checked) #discover');
+            await click('#setup-history');
+            await click('#choice-list #choice-2');
+            if(document.querySelector('#setup-history').previousElementSibling.value!=='7')throw Error('History menu did not update');
+            await click('[data-project="0"]');
+            await click('#apply-projects');
+          })();
+          JS
+          codesign --force --sign - --timestamp=none "$copy"
+          "$copy/Contents/MacOS/Daysill" 2>"$scratch/setup.log" &
+          preview=$!
+          trap 'kill -TERM "$preview" 2>/dev/null || true' EXIT
+          for n in {1..45}; do
+            if [[ -f "$DAYSILL_DATA_DIR/settings.last-good.json" ]] &&
+              grep -q 'preview-project' "$DAYSILL_DATA_DIR/settings.last-good.json"; then break; fi
+            kill -0 "$preview"
+            sleep 1
+          done
+          settings="$DAYSILL_DATA_DIR/settings.json"
+          test "$(plutil -extract projects.0.name raw "$settings")" = preview-project
+          test "$(plutil -extract projects.0.sources.0 raw "$settings")" = codex
+          echo "Daysill: WKWebView preserved selection on rescan, selected 7 days and saved the Codex project"
+          kill -TERM "$preview"
+          wait "$preview" || true
+          trap - EXIT
+
+          # Reopen the untouched distribution with the same profile. Require
+          # the saved project's state to be collected again by this process.
+          project_id="$(plutil -extract projects.0.id raw "$settings")"
+          state="$DAYSILL_DATA_DIR/projects/$project_id/state.json"
+          sleep 2
+          touch "$scratch/reopen"
+          dist/Daysill.app/Contents/MacOS/Daysill 2>"$scratch/reopen.log" &
+          preview=$!
+          trap 'kill -TERM "$preview" 2>/dev/null || true' EXIT
+          for n in {1..45}; do
+            grep -q 'Daysill: home ready' "$scratch/reopen.log" && [[ "$state" -nt "$scratch/reopen" ]] && break
+            kill -0 "$preview"
+            sleep 1
+          done
+          grep 'Daysill: home ready' "$scratch/reopen.log"
+          [[ "$state" -nt "$scratch/reopen" ]]
+          grep -q 'Verify the sample export' "$state"
+          echo "Daysill: project and sample activity restored on relaunch"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Daysill-macOS-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/*.zip
+            dist/*.sha256
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build Windows ZIP and installer
+        shell: pwsh
+        run: ./desktop/build-preview.ps1 -WorkDir "$env:RUNNER_TEMP/daysill-windows" -OutDir ./dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Daysill-Windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/*.zip
+            dist/*.exe
+            dist/SHA256SUMS.txt

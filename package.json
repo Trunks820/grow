@@ -1,0 +1,14 @@
+{
+  "name": "grow",
+  "private": true,
+  "description": "Grow skills, Daysill and their shared local agent tools",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "sync": "node tools/sync.mjs",
+    "check": "node tools/sync.mjs --check",
+    "test": "npm run check && npm --prefix skills/grow-me test && npm --prefix skills/grow-loop test",
+    "test:me": "npm --prefix skills/grow-me test",
+    "test:loop": "npm --prefix skills/grow-loop test"
+  }
+}

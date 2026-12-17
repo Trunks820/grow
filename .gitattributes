@@ -1,0 +1,18 @@
+* text=auto
+*.mjs text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+*.jpg binary
+*.png binary
+skills/grow-me/vendor/grow-loop/** linguist-generated=true
+skills/grow-me/assets/agent-catalog.mjs linguist-generated=true
+apps/daysill/vendor/grow-loop/** linguist-generated=true
+skills/grow-loop/src/adapters/** linguist-generated=true
+skills/grow-loop/src/catalog.mjs linguist-generated=true
+skills/grow-loop/src/cli.mjs linguist-generated=true
+skills/grow-loop/src/io.mjs linguist-generated=true
+skills/grow-loop/src/local-probe.mjs linguist-generated=true
+skills/grow-loop/src/reviewer.mjs linguist-generated=true
+skills/grow-loop/src/redact.mjs linguist-generated=true
+skills/grow-loop/src/host.mjs linguist-generated=true

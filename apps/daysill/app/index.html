@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daysill · 晓暮</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+  <main class="window" id="window" tabindex="-1">
+    <header class="toolbar">
+      <div id="project-slot"></div>
+      <div class="mode-switch" role="group" aria-label="早晚视图">
+        <button id="morning" type="button" aria-pressed="false"><span data-icon="sun"></span>开工</button>
+        <button id="evening" type="button" aria-pressed="false"><span data-icon="moon"></span>收工</button>
+      </div>
+    </header>
+    <div id="validation" class="validation" hidden>验证副本 · 操作不会更新真实任务</div>
+    <section class="intro">
+      <div id="landscape" aria-hidden="true"></div>
+      <span id="date"></span><h1 id="heading">工作回顾</h1>
+      <div class="save-control" hidden><span id="save-hint"></span><button id="save" class="primary" type="button" disabled>保存</button></div>
+    </section>
+    <div id="notice" class="notice" hidden>
+      <span id="notice-text" role="status"></span>
+      <button id="cancel-review" type="button" hidden>停止本次整理</button>
+    </div>
+    <div class="utility-actions"><button id="draft-recovery" class="text-button" hidden>找回草稿</button></div>
+    <button id="reload-plan" class="text-button" hidden>重新载入今日安排</button>
+    <section id="content" aria-live="polite"><p class="loading">正在读取工作记录…</p></section>
+    <section class="daily-note" id="note-area" hidden><label class="sr-only" for="note">今日进展补充</label><textarea id="note" rows="1" maxlength="2000" placeholder="补充今天的进展…"></textarea><span data-icon="pen" aria-hidden="true"></span><p class="field-hint">全天备注保存在本机。具体任务可点开“更新进展”。</p></section>
+    <footer hidden>
+      <button id="sources" class="source-button" type="button"><span class="source-dot"></span><span id="source-label">记录来源</span></button>
+      <span id="connection-label" class="connection-label">等待采集</span>
+      <button id="updated" class="mode-link" type="button" title="AI 整理设置">仅本地</button>
+      <button id="refresh" class="text-button" title="立即整理已授权且有新活动的项目" hidden><span data-icon="refresh"></span>立即整理</button>
+    </footer>
+    <nav id="quick" aria-label="工作记录" hidden>
+      <button data-page="ledger"><span data-icon="list"></span>全部事项</button>
+      <button data-page="git"><span data-icon="branch"></span>Git 详情</button>
+      <button id="note-toggle"><span data-icon="pen"></span><span id="note-title">补充进展</span></button>
+      <button data-page="more" aria-label="更多选项" title="历史回顾、来源与整理"><span data-icon="more"></span></button>
+    </nav>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-header"><h2 id="dialog-title"></h2><button id="close-dialog" class="icon-button" aria-label="关闭对话框"><span data-icon="close"></span></button></div><div id="dialog-body"></div></dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <script type="module" src="/app.js"></script>
+</body></html>
