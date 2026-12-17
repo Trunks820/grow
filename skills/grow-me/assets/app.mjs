@@ -971,7 +971,7 @@ function showPicker() {
           tool: selected, model: chosenModel(), remember: remember.checked
         });
       });
-    } else picker.append(el('p', '没有可用的只读审查者。可以检查安装和登录状态后重新检测，或跳过。'));
+    } else picker.append(el('p', '没有可用的只读审查者。请检查登录和 ACP 只读登记后重新检测，或跳过。'));
     picker.append(button('重新检测', () => reviewAction('refresh')));
   }
   picker.append(button('跳过查漏，回到保存', () => gapAction('skip')));
@@ -989,7 +989,7 @@ function renderWaiting() {
       discover: '等待当前助手检测本机 AI…', chosen: '正在核对选择…',
       ready: '等待当前助手提交脱敏材料…', running: '正在独立查漏…', reviewed: '正在核实查漏意见…'
     }[reviewer?.stage];
-    waitingHeader(heading || '正在查漏…', reviewer?.tool ? toolNames[reviewer.tool] : '最多补问一轮');
+    waitingHeader(heading || '正在查漏…', reviewer?.tool ? (toolNames[reviewer.tool] ?? reviewer.tool) : '最多补问一轮');
     const back = el('div');
     if (['chosen', 'ready'].includes(reviewer?.stage))
       back.append(button('改选', () => reviewAction('refresh')), '　');
