@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runAgent, agentInfo } from '../run-agent.mjs';
-import { discoverCLI, submit } from '../../../apps/daysill/app/transport.mjs';
+import { discoverCLI, submit, probe, cliLabel } from '../../../apps/daysill/app/transport.mjs';
+import { createReviewer } from '../../../apps/daysill/app/review-engine.mjs';
+import { hash } from '../../../apps/daysill/work-record-reader.mjs';
+import { autoAdapter } from '../adapters/auto.mjs';
 import { probeLocalReview } from '../../../skills/grow-me/vendor/grow-loop/src/local-probe.mjs';
 import { textDrivers } from '../text-drivers.mjs';
 
@@ -13,9 +16,13 @@ function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grow-roles-'));
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
-  const prior = process.env;
-  process.env = { ...prior, HOME: root, USERPROFILE: root, APPDATA: root, PATH: bin, FAKE_MODE:'success' };
-  t.after(() => { process.env = prior; fs.rmSync(root, {recursive:true, force:true}); });
+  for (const [key,value] of Object.entries({HOME:root,USERPROFILE:root,APPDATA:root,LOCALAPPDATA:root,XDG_CONFIG_HOME:root,PATH:bin,FAKE_MODE:'success'})) {
+    const prior=process.env[key];
+    process.env[key]=value;
+    t.after(()=>{ if (prior===undefined) delete process.env[key]; else process.env[key]=prior; });
+  }
+  assert.equal(os.homedir(),root);
+  t.after(() => fs.rmSync(root, {recursive:true, force:true, maxRetries:5}));
   const script = path.join(bin, 'local.cjs');
   const trace = path.join(root, 'trace');
   const exe = path.join(bin, process.platform === 'win32' ? 'grok.cmd' : 'grok');
@@ -28,13 +35,15 @@ function fixture(t) {
     const mode = process.env.FAKE_MODE;
     const log = kind => fs.appendFileSync(${JSON.stringify(trace)}, kind+'\\n');
     if (args[0] === '--version') { console.log('grok 1.2.3'); process.exit(); }
+    if (args[0] === '--help') { console.log('acp'); process.exit(); }
     if (args[0] === 'help') { console.log(${JSON.stringify(textDrivers.get('grok').requires.join(' ')+' --sandbox --permission-mode')}); process.exit(); }
-    if (args.includes('stdio')) {
+    if (args.includes('stdio') || args.includes('acp')) {
       require('node:readline').createInterface({input:process.stdin}).on('line', line => {
         const {method,id} = JSON.parse(line);
         log(method);
         const result = method === 'initialize' ? {protocolVersion:mode==='old'?2:1,agentCapabilities:{}}
-          : method === 'session/new' ? {sessionId:'S'} : null;
+          : method === 'session/new' ? {sessionId:'S',modes:mode==='readonly'
+            ? {currentModeId:'read-only',availableModes:[{id:'read-only'}]}:undefined} : null;
         if (result) console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
         else if (method === 'session/prompt') process.exit(0);
       });
@@ -45,6 +54,11 @@ function fixture(t) {
       if (mode==='quota') { console.error('429 secret-never-return');process.exit(1); }
       if (mode==='auth') { console.error('not logged in');process.exit(1); }
       if (mode==='tool') console.log(JSON.stringify({type:'tool_use'}));
+      if (mode==='notice') console.log('Update available: 1.2.3 -> 1.3.0\\n');
+      if (mode==='malformed') console.log('{"type":"tool_use"');
+      if (mode==='error') console.log('Fatal error: secret-never-return');
+      if (mode==='error-event') console.log(JSON.stringify({type:'error',message:'secret-never-return'}));
+      if (mode==='expired') {console.error('unknown session secret-never-return');process.exit(1);}
       console.log(JSON.stringify({type:'result',subtype:'success',num_turns:1,result:'answer',session_id:'s1'}));
     }
   `);
@@ -95,4 +109,107 @@ test('one-shot models are isolated and failures do not trigger a second call',as
     });
   }
   assert.deepEqual(calls(),['text','text','text']);
+});
+
+test('only harmless notices are skipped, malformed events and unrecognised messages fail closed', async t => {
+  const {invoke,calls}=fixture(t);
+  assert.equal((await invoke('notice','gap')).text,'answer');
+  assert.equal((await invoke('notice','review')).text,'answer');
+  for (const mode of ['malformed','error']) await assert.rejects(invoke(mode,'digest'),{code:'cli_failed'});
+  await assert.rejects(invoke('error-event','review'),{code:'cli_failed'});
+  assert.deepEqual(calls(),['text','review','text','text','review']);
+});
+
+test('single-answer drivers reject failed turns, extra tool activity or missing completion markers', () => {
+  for (const [tool,ok,bad] of [
+    ['codex',{events:[{type:'item.completed',item:{type:'agent_message',text:'answer'}},{type:'turn.completed'}]},
+      {events:[{type:'item.completed',item:{type:'agent_message',text:'partial'}}]}],
+    ['claude',{json:{type:'result',subtype:'success',result:'answer'}},
+      {json:{type:'result',subtype:'success',result:'partial',is_error:true}}],
+    ['agy',{events:[{event:'result',result:{status:'SUCCESS',response:'answer'}}]},
+      {events:[{event:'tool_call'},{event:'result',result:{status:'SUCCESS',response:'partial'}}]}],
+    ['agy',{events:[{event:'result',result:{status:'SUCCESS',response:'answer'}}]},
+      {events:[{event:'result',result:{status:'SUCCESS',response:'partial',denied_actions:[{}]}}]}],
+    ['dsh',{events:[{type:'final',reason:{kind:'completed'},text:'answer'}]},
+      {events:[{type:'tool_started'},{type:'final',reason:{kind:'completed'},text:'partial'}]}],
+    ['gemini',{json:{response:'answer',stats:{tools:{totalCalls:0}}}},
+      {json:{response:'partial',stats:{tools:{totalCalls:1}}}}]
+  ]) {
+    const driver=textDrivers.get(tool);
+    assert.equal(driver.decode(ok),'answer',tool);
+    assert.equal(driver.decode(bad),undefined,tool);
+  }
+});
+
+test('an ACP-only workspace route cannot silently use the Gemini digest driver',async t=>{
+  const {exe,root,calls}=fixture(t);
+  fs.copyFileSync(exe,path.join(path.dirname(exe),'gemini'+path.extname(exe)));
+  const flags=textDrivers.get('gemini').requires.join(' ');
+  fs.writeFileSync(path.join(path.dirname(exe),'local.cjs'),
+    "console.log(process.argv.includes('--version') ? '1.2.3' : "+JSON.stringify(flags)+");");
+  const settings={tool:'gemini',cwd:root,fingerprint:agentInfo('gemini').fingerprint,prompt:'test'};
+  await assert.rejects(runAgent({...settings,role:'review',onSubmit:()=>assert.fail('submitted')}),{code:'cli_version'});
+  assert.deepEqual(calls(),[]);
+});
+
+test('native cancellation and an expired session produce different receipts without replay', async t => {
+  const {root,calls}=fixture(t);
+  const taskFilePath=path.join(root,'task.md');
+  fs.writeFileSync(taskFilePath,'test');
+  const cfg={kind:'auto',agent:'grok'};
+  const resolvedCommand=autoAdapter.resolveCommand(cfg,root);
+  const run=signal=>autoAdapter.run({cfg,stage:'implement',instanceId:'dev',repoDir:root,runDir:root,
+    taskFilePath,signal,resolvedCommand,resumeSessionId:'native:s1'});
+  const controller=new AbortController();
+  controller.abort();
+  const cancelled=await run(controller.signal);
+  assert.equal(cancelled.status,'interrupted');
+  assert.equal(cancelled.infra_error,null);
+  process.env.FAKE_MODE='expired';
+  const expired=await run();
+  assert.equal(expired.infra_error,'INFRA_RESUME');
+  assert.doesNotMatch(JSON.stringify(expired),/secret-never-return/);
+  assert.deepEqual(calls(),['implement']);
+});
+
+test('Daysill checks ACP read-only mode before saving Kimi or OpenCode, without a prompt',async t=>{
+  const {root,exe,calls}=fixture(t);
+  for (const tool of ['kimi','opencode']) {
+    fs.copyFileSync(exe,path.join(path.dirname(exe),tool+path.extname(exe)));
+    const {fingerprint}=agentInfo(tool);
+    process.env.FAKE_MODE='unsafe';
+    await assert.rejects(probe(tool,root,undefined,fingerprint),{code:'cli_permission'});
+    process.env.FAKE_MODE='readonly';
+    await probe(tool,root,undefined,fingerprint);
+    await assert.rejects(probe(tool,root,undefined,fingerprint,'missing'),{agentCode:'ACP_CONFIG'});
+  }
+  assert.equal(calls().filter(c=>c==='session/new').length,6);
+  assert.ok(!calls().includes('session/prompt'));
+});
+
+test('Daysill retains history and grants while the chosen program is missing, but still revokes a changed scope',async t=>{
+  const {root,calls}=fixture(t);
+  const config={id:'p',project:{name:'demo',path:root},watch_from:'2026-01-01',scope:[],sources:['codex'],locations:{codex:{root}}};
+  const project={config,state:{sources:{}}};
+  for (const mode of ['kimi','opencode','my-registered-agent']) {
+    const fields=[mode,'','','previous',[],'p','demo',root,config.watch_from,[['codex',{root}]],[],
+      'context-and-subdirs-v1',[],'dated-increments-v1','calendar-window-v1','smart'];
+    const grants={p:hash(JSON.stringify(fields))};
+    const settings={mode,words:[],baseUrl:'',model:'',range:'smart',morning:'09:00',evening:'18:00',
+      fingerprint:'previous',revision:1,grants};
+    fs.writeFileSync(path.join(root,'ai.json'),JSON.stringify(settings));
+    const reviewer=createReviewer(root,()=>[project],()=>[]);
+    reviewer.reconcile();
+    assert.deepEqual(reviewer.settings.grants,grants);
+    assert.equal(reviewer.canRead(project),true);
+    assert.equal(reviewer.acceptsPart(project,{name:'demo',grant:grants.p}),true);
+    assert.equal(reviewer.channelIssue().code,'cli_missing');
+    assert.ok(cliLabel(mode));
+    await assert.rejects(submit(settings,'test',root,()=>assert.fail('submitted')),{code:'cli_missing'});
+    config.scope=['changed'];
+    reviewer.reconcile();
+    assert.deepEqual(reviewer.settings.grants,{});
+    config.scope=[];
+  }
+  assert.deepEqual(calls(),[]);
 });

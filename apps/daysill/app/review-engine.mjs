@@ -300,7 +300,7 @@ export function createReviewer(runtime,loadProjects,gitViews){
     if(body.revision!==settings.revision)throw invalid('设置已发生变化，请重新打开。');
     const all=loadProjects(),next=parseOptions(body,settings,all);
     const changed=all.filter(p=>enabled(next,p.config)&&settings.grants[p.config.id]!==next.grants[p.config.id]);
-    if(isCLI(next.mode)&&changed.length)await probe(next.mode,runtime,undefined,next.fingerprint);
+    if(isCLI(next.mode)&&changed.length)await probe(next.mode,runtime,undefined,next.fingerprint,next.model);
     const git=gitViews(all);
     const packets=[],skipped=[];
     for(const p of changed){

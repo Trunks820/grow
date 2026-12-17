@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {agentInfo, textAgents, probeAgent, runAgent} from '../vendor/grow-loop/run-agent.mjs';
 import {redact} from '../work-record-reader.mjs';
 import {textDrivers} from '../vendor/grow-loop/text-drivers.mjs';
+import {isDiscoveryId,toolNames} from '../vendor/grow-loop/catalog.mjs';
 
 const limit=256*1024;
 const timeoutMs=300000;
@@ -38,9 +39,9 @@ export function protectedKey(value,seal){
 }
 
 // Only read file metadata during discovery. Run probes on explicit selection.
-const custom = mode => !textDrivers.has(mode) && agentInfo(mode)?.review;
-export const isCLI=mode=>textDrivers.has(mode) || Boolean(custom(mode));
-export const cliLabel=mode=>textDrivers.get(mode)?.label ?? agentInfo(mode)?.label;
+// A missing executable suspends sending. It must not invalidate past project grants.
+export const isCLI=mode=>isDiscoveryId(mode)&&mode!=='off'&&mode!=='api';
+export const cliLabel=mode=>isCLI(mode)?textDrivers.get(mode)?.label ?? toolNames[mode] ?? mode:undefined;
 export function installed(mode){
   const info=agentInfo(mode);
   return info?.review ? {exe:info.exe,fingerprint:info.fingerprint} : null;
@@ -50,7 +51,7 @@ export function discoverCLI(){
 }
 export function cliProblem(mode,expected,found=installed(mode)){
   if(!isCLI(mode))return null;
-  if(!found)return cliError('找不到 '+cliLabel(mode)+'，请检查安装位置或改选通道。','cli_missing',true);
+  if(!found)return cliError('找不到 '+cliLabel(mode)+' 或只读授权已失效。请检查安装和登记，原有回顾仍可查看。','cli_missing',true);
   if(!expected||found.fingerprint!==expected)return cliError(cliLabel(mode)+' 已更新或位置变化，请核对后重新确认。','cli_changed',true);
   return null;
 }
@@ -60,8 +61,8 @@ function localOptions(tool,runtime,signal,fingerprint){
   return {role:'digest',tool,cwd,signal,fingerprint,timeoutMs};
 }
 
-export async function probe(mode,runtime,signal,expected){
-  const {info}=await probeAgent(localOptions(mode,runtime,signal,expected));
+export async function probe(mode,runtime,signal,expected,model){
+  const {info}=await probeAgent({...localOptions(mode,runtime,signal,expected),model});
   return {exe:info.exe,fingerprint:info.fingerprint};
 }
 
