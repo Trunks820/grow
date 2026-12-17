@@ -9,6 +9,7 @@ import {workspaceInfo} from '../project-scope.mjs';
 import {adapters,location} from '../local-ai.mjs';
 import {guardPacket,safeText,verifyScope} from './review-safety.mjs';
 import {reviewWindow,dateKey,sanitizedRows,selectSessions,ranges} from './clues.mjs';
+import {discoverInstalled} from '../vendor/grow-loop/discovery.mjs';
 import {installed,isCLI,cliLabel,cliProblem,normalizeBase,probe,protectedKey,requestBody,submit} from './transport.mjs';
 import {inventory,sourceProblems} from './setup.mjs';
 import {makePart} from './daily-brief.mjs';
@@ -276,6 +277,7 @@ export function createReviewer(runtime,loadProjects,gitViews){
       model:settings.model,baseUrl:settings.baseUrl,hasKey:!!settings.credential,
       range:settings.range??'smart',words:settings.words.map(([k,v])=>k+'='+v).join('\n'),
       channels,cliLabel:cliLabel(settings.mode),
+      detectedAgents:discoverInstalled().map(({tool,detection})=>({tool,detection})),
       sources:tools.filter(t=>selected.has(t.id)).map(t=>t.name),
       cliChanged:isCLI(settings.mode)&&settings.fingerprint!==current?.fingerprint,
       projects:projects.map(p=>({id:p.config.id,name:p.config.project.name,allowed:approved(p),needsPreview:legacy(p),eligible:p.config.sources.length>0,

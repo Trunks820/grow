@@ -52,6 +52,7 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
     <div class="cli-heading"><h3 id="cli-count"></h3><button type="button" class="text-button" id="cli-reload">检测整理工具</button></div>
     <small id="cli-result" class="scan-result" role="status"></small>
     <div class="channels cli-grid" id="cli-list"></div>
+    <small id="cli-detected" class="hint" hidden></small>
     <small class="cli-path" hidden></small>
     <div class="range-box">
       <div class="range-label">整理范围${picker('ai-range','整理范围',[
@@ -125,7 +126,15 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
         found.note||(found.authCheck?'保存前检查 CLI 登录状态。':'保存前检查命令兼容性，登录和额度以实际调用为准。'),
         '请核对程序位置。整理会使用该工具的服务和额度。'].join('');
   }
+  function renderDetected(){
+    const agents=info.detectedAgents||[];
+    const line=$('#cli-detected');
+    line.hidden=!agents.length;
+    const hints={name:'名称匹配',acp:'ACP 配置',desktop:'桌面应用',package:'安装包'};
+    line.textContent=agents.length?'其他本机线索（未接入整理） · '+agents.map(a=>a.tool+'（'+hints[a.detection]+'）').join('、'):'';
+  }
   function renderChannels(){
+    renderDetected();
     $('#ai-sources').textContent=info.sources.length?'已选来源 · '+info.sources.join('、'):'暂未选择记录来源';
     $('#cli-count').textContent=info.channels.length?'本机整理工具 · '+info.channels.length:'未找到支持整理的本机 CLI';
     $('#cli-list').innerHTML=info.channels.map(c=>
@@ -145,7 +154,7 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
       status.textContent=detectionSummary(info.channels,next.channels);
       const same=JSON.stringify(info.channels)===JSON.stringify(next.channels);
       info=next;
-      if(!same)renderChannels();
+      if(!same)renderChannels();else renderDetected();
     }catch(e){if(form.isConnected)status.textContent=e.message;}
     finally{
       form.inert=false;button.textContent='检测整理工具';

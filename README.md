@@ -23,6 +23,16 @@ npx skills add Trunks820/grow --skill grow-loop
 
 ## 本机 AI 能做什么
 
+**发现新工具无需先在 Grow 登记品牌。** 新装的 Agent 如果提供可识别的本机信息，重新检测即可看到。例如 Pi 的命令只叫 `pi`，Grow 通过全局 npm 安装包的声明识别它。若系统 PATH 刚发生变化，请从更新后的终端重新启动宿主。
+
+| 发现来源 | 检查内容 |
+| --- | --- |
+| JetBrains、Zed | 本机 ACP 配置中直接指定且仍存在的可执行程序 |
+| 全局 npm 包 | 包的 Agent 描述、关键词或 ACP SDK 依赖，以及安装的命令入口 |
+| PATH 和桌面应用 | 具有明显特征的命令名、部分 Windows 与 macOS 桌面应用元数据。名称匹配只作为线索 |
+
+只检查本地文件和配置，不向外部注册表报告已安装的软件。通用启动器、没有特征的独立二进制程序和自定义安装目录可能漏检。不会尝试逐个运行未知程序。详见[发现规则](packages/agent-core/README.md)。
+
 用当前对话主持访谈或执行工作包，只需宿主能读取 Skill 和运行命令。要把材料交给另一个 AI，请先检查工具能力和授权范围。
 
 | 本机工具 | Me 保存前查漏 | Loop 工作包 | Daysill 通过本机 CLI 整理 |
@@ -33,7 +43,7 @@ npx skills add Trunks820/grow --skill grow-loop
 | Gemini CLI | 仅发现 | 仅发现，另可手动配置命令 | 支持 |
 | Kimi、ZCode、OpenCode | 仅发现 | 仅发现，另可手动配置命令 | 无内置整理通道 |
 
-**仅发现**表示找到了命令、别名或常见位置的桌面安装文件。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。通用 ACP 调用尚未接入。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
+**仅发现**表示检测到安装线索，尚未核实调用方式或权限。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。通用 ACP 调用尚未接入。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
 
 在仓库根目录运行 `node skills/grow-loop/bin/grow-loop.mjs probe --local` 查看命令检测、登录和只读适配状态。检测不发送业务材料，不代表模型额度可用。
 
