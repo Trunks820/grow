@@ -115,28 +115,28 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
     $('.range-box').hidden=mode==='off';
     $('#api-fields').hidden=mode!=='api';
     $('#api-base').disabled=mode!=='api';
-    $('#ai-model').placeholder=mode==='api'?'填写服务提供的模型名':'留空使用 CLI 默认模型';
+    $('#ai-model').placeholder=mode==='api'?'填写服务提供的模型名':'留空使用工具默认模型';
     const found=cli();
     $('.cli-path').hidden=!found;
     $('.cli-path').textContent=found?'程序位置 · '+found.exe:'';
     $('#channel-note').textContent=mode==='off'?'不调用模型。仍可在本机复制脱敏 Prompt。关闭后清除通道授权及已保存的密钥。':
       mode==='api'?'使用 Chat Completions。远程服务需要 HTTPS，密钥由'+(mac?'当前用户的 macOS 钥匙串保护。':'当前 Windows 用户加密保存。'):
-      !found?'未找到 '+(info.cliLabel||'此前的 CLI')+'，整理已暂停。请重新检测或改选，应用不会自动切换。':
+      !found?'未找到 '+(info.cliLabel||'此前的工具')+'，整理已暂停。请重新检测或改选，应用不会自动切换。':
       [(mode===info.mode&&info.cliChanged)?'程序已更新或移动。核对下方路径后，点「检查并保存」重新确认。旧回顾和手动进展会保留。':'',
-        found.note||(found.authCheck?'保存前检查 CLI 登录状态。':'保存前检查命令兼容性，登录和额度以实际调用为准。'),
+        found.note||(found.authCheck?'保存前检查登录状态。':'保存前检查兼容性，登录和额度以实际调用为准。'),
         '请核对程序位置。整理会使用该工具的服务和额度。'].join('');
   }
   function renderDetected(){
     const agents=info.detectedAgents||[];
     const line=$('#cli-detected');
     line.hidden=!agents.length;
-    const hints={registered:'本机登记',name:'名称匹配',acp:'ACP 配置',desktop:'桌面应用',package:'安装包'};
+    const hints={registered:'本机登记',name:'名称匹配',acp:'编辑器配置',desktop:'桌面应用',package:'安装包'};
     line.textContent=agents.length?'其他本机线索（未接入整理） · '+agents.map(a=>a.tool+'（'+hints[a.detection]+'）').join('、'):'';
   }
   function renderChannels(){
     renderDetected();
     $('#ai-sources').textContent=info.sources.length?'已选来源 · '+info.sources.join('、'):'暂未选择记录来源';
-    $('#cli-count').textContent=info.channels.length?'本机整理工具 · '+info.channels.length:'未找到支持整理的本机 CLI';
+    $('#cli-count').textContent=info.channels.length?'本机整理工具 · '+info.channels.length:'未找到支持整理的本机工具';
     $('#cli-list').innerHTML=info.channels.map(c=>
       `<button type="button" data-mode="${escape(c.id)}">${escape(c.label)}</button>`).join('');
     for(const btn of form.querySelectorAll('[data-mode]'))btn.onclick=()=>switchMode(btn.dataset.mode);
@@ -168,7 +168,7 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
     let logs;
     try{logs=await api('/api/outgoing');}catch(e){fail(e.message);return;}
     if(!form.isConnected)return;
-    openDialog('发送记录',`<div class="ai-form"><p class="hint">本机最近 30 次提交的脱敏请求，包含失败尝试。API 显示请求正文，CLI 显示 Daysill 交给工具的输入。不会记录鉴权头。</p>
+    openDialog('发送记录',`<div class="ai-form"><p class="hint">本机最近 30 次提交的脱敏请求，包含失败尝试。API 显示请求正文，本机工具显示 Daysill 交给工具的输入。不会记录鉴权头。</p>
       ${logs.map(log=>`<details><summary>${escape(formatTime(log.at))} · ${escape(log.target)}</summary><pre>${escape(log.body)}</pre></details>`).join('')||'<p class="empty">暂无发送记录。</p>'}</div>`);
   };
   form.onsubmit=async event=>{

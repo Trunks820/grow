@@ -63,10 +63,10 @@ function parseOptions(body,old,projects){
     next.baseUrl=normalizeBase(body.baseUrl);
     if(!next.model)throw invalid('请填写服务提供的模型名称。');
   }else{
-    if(next.model&&!/^[\w][\w.\/:+-]{0,95}$/.test(next.model))throw invalid('请输入正确的 CLI 模型名或留空。');
+    if(next.model&&!/^[\w][\w.\/:+-]{0,95}$/.test(next.model))throw invalid('请输入正确的模型名或留空。');
     const info=installed(mode);
-    if(!info)throw invalid('未找到所选 CLI，请先在本机安装并登录。');
-    if(body.fingerprint!==info.fingerprint)throw invalid('CLI 已变化，请重新打开设置并核对。');
+    if(!info)throw invalid('未找到所选工具，请先在本机安装并登录。');
+    if(body.fingerprint!==info.fingerprint)throw invalid('工具已变化，请重新打开设置并核对。');
     next.fingerprint=info.fingerprint;
   }
   if(!Array.isArray(body.projects)||!body.projects.length)throw invalid('请选择至少一个允许整理的项目，或关闭 AI。');
@@ -277,7 +277,7 @@ export function createReviewer(runtime,loadProjects,gitViews){
       model:settings.model,baseUrl:settings.baseUrl,hasKey:!!settings.credential,
       range:settings.range??'smart',words:settings.words.map(([k,v])=>k+'='+v).join('\n'),
       channels,cliLabel:cliLabel(settings.mode),
-      detectedAgents:discoverInstalled().map(({tool,detection})=>({tool,detection})),
+      detectedAgents:discoverInstalled().filter(a=>!channels.some(c=>c.id===a.tool)).map(({tool,detection})=>({tool,detection})),
       sources:tools.filter(t=>selected.has(t.id)).map(t=>t.name),
       cliChanged:isCLI(settings.mode)&&settings.fingerprint!==current?.fingerprint,
       projects:projects.map(p=>({id:p.config.id,name:p.config.project.name,allowed:approved(p),needsPreview:legacy(p),eligible:p.config.sources.length>0,
@@ -332,7 +332,7 @@ export function createReviewer(runtime,loadProjects,gitViews){
     if(current.needsConsent&&body.consent!==true)throw invalid('请确认首次外发预览。');
     const next=current.next;
     if(isCLI(next.mode)&&installed(next.mode)?.fingerprint!==next.fingerprint)
-      throw invalid('CLI 在预览后发生变化，未保存。请重新打开设置。');
+      throw invalid('工具在预览后发生变化，未保存。请重新打开设置。');
     if(next.mode==='api'){
       const key=clean(body.apiKey);
       if(key.length>2048||/[\r\n]/.test(key))throw invalid('密钥格式无效。');

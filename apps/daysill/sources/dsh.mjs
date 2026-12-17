@@ -9,24 +9,7 @@ export function locate(options){return {root:options?.root||path.join(os.homedir
 const folder=(loc,dir)=>path.join(loc.root,'--'+dir.replace(/:[\\/]/g,'-').replace(/[\\/]/g,'-')+'--');
 const valid=id=>uuid.test(id.replace(/^session-/,''));
 const filename='session.v4.jsonl.zstd';
-export const reviewCLI={
-  ...digestTool('dsh'),
-  note:'单次模式需要启动 Daysill 时已有 DEEPSEEK_API_KEY 环境变量。不会读取桌面端登录或修改你的 DSH 配置。',
-  help:['headless','--help'],requires:['--json','--permission-mode','--approval-policy','stdin'],
-  env:cwd=>({DSH_HOME:path.join(cwd,'dsh'),DSH_PERMISSION_MODE:'read-only'}),
-  args({model,policy}){
-    const disabled=['tool-bash','tool-pwsh','tool-jobs','tool-fs','tool-fs-search','tool-working-directory',
-      'tool-skill','tool-subagent-control','tool-subagent','tool-subagent-fork','tool-workflow','tool-todo','tool-goal',
-      'tool-web','skill-filesystem','agent-instructions','mcp-resources','session-title-llm','session-telemetry-otel'];
-    const patch=disabled.map(id=>'- id: '+id+'\n  disabled: true\n');
-    if(model)patch.push('- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: '+JSON.stringify(model)+'\n');
-    return ['headless','--patch',policy('yml',patch.join('')),'--permission-mode','read-only','--approval-policy','never','--json','-'];
-  },
-  decode({events}){
-    const end=events.at(-1);
-    if(end?.type==='final'&&end.reason?.kind==='completed'&&!events.some(e=>/^tool_|^error$/.test(e.type)))return end.text;
-  }
-};
+export const reviewCLI=digestTool('dsh');
 export function sessions(loc,root){
   const dir=folder(loc,root);
   if(!within(loc.root,dir))return [];

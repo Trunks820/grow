@@ -44,4 +44,5 @@ jobs:
       - run: python tests/answer_edit_browser.py --work outputs/qa/answer-edit
       - run: python tests/completion_browser.py --work outputs/qa/completion
       - run: python tests/completion_browser.py --screens --work outputs/qa/screens
+      - run: python tests/reviewer_browser.py --work outputs/qa/reviewer
       - run: python tests/schema_acceptance.py

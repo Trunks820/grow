@@ -5,26 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {uuid,query,session,within,same,textOf} from './common.mjs';
 
-export const reviewCLI={
-  ...digestTool('agy'),
-  // Keep the reviewed executable stable during a batch. Does not change the
-  // user's own CLI settings, other terminals or standalone updater.
-  env:()=>({AGY_CLI_DISABLE_AUTO_UPDATE:'1'}),
-  requires:['--input-format','--output-format','stream-json','--settings','--mode','--sandbox','--disable-slash-commands'],
-  args({modelArgs}){
-    const deny=['read_file','write_file','read_url','execute_url','download_url','command','mcp'].map(action=>action+'(*)');
-    return ['--input-format','stream-json','--output-format','stream-json','--disable-slash-commands',
-      '--mode','plan','--sandbox','--settings',JSON.stringify({permissions:{deny}}),...modelArgs];
-  },
-  encode:prompt=>JSON.stringify({event:'user',message:{content:prompt}})+'\n',
-  decode({events}){
-    const results=events.filter(e=>e.event==='result');
-    if(results.length!==1||events.some(e=>e.event==='error'||e.event?.startsWith('tool')||
-      e.event==='step_update'&&!['user_input','agent_response','planner_response','thinking'].includes(e.step_update?.step_type)))return;
-    const {result}=results[0];
-    if(result?.status==='SUCCESS'&&!(result.num_turns>1))return result.response;
-  }
-};
+export const reviewCLI=digestTool('agy');
 
 export function locate(options){
   const root=options?.root||path.join(os.homedir(),'.gemini','antigravity');

@@ -7,7 +7,8 @@
   "scripts": {
     "sync": "node tools/sync.mjs",
     "check": "node tools/sync.mjs --check",
-    "test": "npm run check && npm --prefix skills/grow-me test && npm --prefix skills/grow-loop test",
+    "test": "npm run check && npm run test:agents && npm --prefix skills/grow-me test && npm --prefix skills/grow-loop test",
+    "test:agents": "node --test packages/agent-core/test/roles.test.mjs",
     "test:me": "npm --prefix skills/grow-me test",
     "test:loop": "npm --prefix skills/grow-loop test"
   }

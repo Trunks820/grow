@@ -1231,7 +1231,7 @@ function render() {
   const updated=selectedProjects.map(project=>project.last_scan_at).filter(Boolean).sort().at(-1);
   const briefAt=$('#brief-date')?data.briefs?.find(item=>item.date===$('#brief-date').previousElementSibling.value)?.generated_at:data.last_brief_at;
   const cliIssue=!localOnly&&data.cli_issue;
-  $('#updated').textContent=cliIssue?'核对 CLI':selectedProjects.some(p=>p.needs_preview)?'AI · 确认范围':localOnly?'仅本地 · AI 设置':'AI 整理';
+  $('#updated').textContent=cliIssue?'核对工具':selectedProjects.some(p=>p.needs_preview)?'AI · 确认范围':localOnly?'仅本地 · AI 设置':'AI 整理';
   $('#updated').title=localOnly?'设置 AI 整理':(briefAt?'上次回顾 '+formatTime(briefAt):'还没有 AI 回顾')+' · 点击设置';
   $('#refresh').hidden=localOnly||!!cliIssue;
   $('#refresh').lastChild.textContent=selectedProject==='all'?'立即整理':'整理本项目';

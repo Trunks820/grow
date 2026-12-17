@@ -13,13 +13,14 @@
 
 ## 显式登记与 ACP
 
-[registry.mjs](registry.mjs) 读取本机用户自己登记的工具。[agents.mjs](agents.mjs) 提供增删、检查入口。只有明确登记为 ACP 的程序可由 [ACP 客户端](acp.mjs) 启动。Loop 通过 [执行器](adapters/acp.mjs) 收回结构化结果，Me 在用户确认后创建独立查漏会话。Daysill 仅展示登记线索。
+[registry.mjs](registry.mjs) 读取用户明确登记的工具。[agents.mjs](agents.mjs) 提供增删和检查入口。[统一调用](run-agent.mjs) 区分只读文本、读项目和写项目。只有内置的固定调用方式或用户明确登记的命令可由 [ACP 客户端](acp.mjs) 启动。Loop 通过[自动选择执行器](adapters/auto.mjs)或原有的专用执行器收回结果，Me 在用户确认后创建独立查漏会话。Daysill 可以在预览授权后调用内置工具或已授权只读的登记程序。
 
 ## 维护
 
 
 | 改动 | 源文件 | 影响范围 |
 | --- | --- | --- |
+| 按角色选择入口、单次回答及失败提示 | [run-agent.mjs](run-agent.mjs)、[text-drivers.mjs](text-drivers.mjs) | 三个产品 |
 | 工具标识、别名、显示名、仅发现模式 | [catalog.mjs](catalog.mjs) | 两个 Skill 的识别与选择、Daysill 的整理通道元数据 |
 | PATH 查找、Windows 参数、超时、取消 | [cli.mjs](cli.mjs) | 三个产品 |
 | 宿主与审查候选、执行器适配、脱敏 | [host.mjs](host.mjs)、[local-probe.mjs](local-probe.mjs)、[adapters](adapters)、[reviewer.mjs](reviewer.mjs) | 两个 Skill |

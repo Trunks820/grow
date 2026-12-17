@@ -4,23 +4,7 @@ import path from 'node:path';
 import {entries,readMeta,within,session,uuid,same,iso,publicText} from './common.mjs';
 
 export function locate(options){return {root:options?.root||path.join(os.homedir(),'.grok','sessions')};}
-export const reviewCLI={
-  ...digestTool('grok'),
-  help:['help'],requires:['--single','stdin','--tools','--disallowed-tools','--deny','--max-turns',
-    '--no-memory','--no-subagents','--disable-web-search','--verbatim','streaming-messages-json','dontAsk'],
-  env:()=>({GROK_DISABLE_AUTOUPDATER:'1'}),
-  args:({modelArgs})=>['--no-memory','--no-subagents','--disable-web-search','--max-turns','1',
-    '--tools','read_file','--disallowed-tools','read_file,Agent,list_mcp_resources,read_mcp_resource,call_mcp_tool',
-    '--deny','MCPTool(*)','--permission-mode','dontAsk','--verbatim','--output-format','streaming-messages-json',
-    ...modelArgs,'--single'],
-  decode({events}){
-    const end=events.at(-1);
-    if(end?.type!=='result'||end.subtype!=='success'||end.is_error||end.num_turns>1||
-      events.some(e=>e.type==='error'||e.type==='tool_use'||e.type==='tool_result'||
-        e.message?.content?.some?.(part=>part.type==='tool_use'||part.type==='tool_result')))return;
-    return end.result;
-  }
-};
+export const reviewCLI=digestTool('grok');
 const valid=id=>uuid.test(id.replace(/^session-/,''));
 function main(dir,id,root){
   const file=path.join(dir,'summary.json');

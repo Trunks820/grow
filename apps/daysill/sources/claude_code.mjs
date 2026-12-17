@@ -4,16 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import {entries,session,uuid,same,within,prefix,publicText,textOf} from './common.mjs';
 
-export const reviewCLI={
-  ...digestTool('claude'),
-  auth:['auth','status'],
-  loggedIn:({stdout})=>/"loggedIn"\s*:\s*true|^logged in\b/im.test(stdout),
-  args:({modelArgs})=>['-p','--safe-mode','--tools','','--strict-mcp-config','--no-session-persistence',
-    '--permission-mode','plan','--output-format','json',...modelArgs],
-  decode({json}){
-    if(json.type==='result'&&!json.is_error&&json.subtype==='success')return json.result;
-  }
-};
+export const reviewCLI=digestTool('claude');
 
 export function locate(options){
   return {root:options?.root||path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'projects')};

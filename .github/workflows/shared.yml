@@ -17,5 +17,6 @@ jobs:
         with:
           node-version: 24
       - run: npm run check
+      - run: npm run test:agents
       - name: Load Daysill without opening personal records
         run: node --input-type=module -e "await import('./apps/daysill/app/transport.mjs');await import('./apps/daysill/app/git-check.mjs')"

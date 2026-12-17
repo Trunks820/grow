@@ -5,19 +5,7 @@ import path from 'node:path';
 import {entries,session,within,same,sha,normalize,readMeta,publicText,textOf} from './common.mjs';
 
 export const wholeJson=true;
-export const reviewCLI={
-  ...digestTool('gemini'),
-  requires:['--admin-policy','--approval-mode','--allowed-mcp-server-names','--extensions','--output-format','--prompt'],
-  args({modelArgs,policy}){
-    const file=policy('toml','[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n');
-    return ['--admin-policy',file,'--approval-mode','plan','--extensions','none',
-      '--allowed-mcp-server-names','daysill-no-servers','--output-format','json',...modelArgs,
-      '--prompt','请只按标准输入的摘要返回要求的 JSON，不调用任何工具。'];
-  },
-  decode({json}){
-    if(!json.error&&!json.stats?.tools?.totalCalls)return json.response;
-  }
-};
+export const reviewCLI=digestTool('gemini');
 export function locate(options){return {root:options?.root||path.join(os.homedir(),'.gemini','tmp')};}
 const hashVariants=root=>new Set([root,root.toLowerCase(),root.replaceAll('\\','/'),root.replaceAll('\\','/').toLowerCase()].map(sha));
 const accepts=name=>/^session-[a-z0-9_.-]+\.jsonl?$/i.test(name);

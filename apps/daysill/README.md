@@ -101,10 +101,10 @@ Git 检查识别出同一仓库的多个已接入工作目录后，主目录和�
 从 0.5.3 升级后可继续查看原回顾。因摘要增加首轮诉求和同仓子目录，点底部的 **AI · 确认范围**，检查并保存，确认预览后再恢复整理。
 
 - **兼容 API** 使用 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。填写 `baseUrl`、`model` 和可选的 `apiKey`。[本机 Ollama](https://docs.ollama.com/api/openai-compatibility) 可填 `http://127.0.0.1:11434/v1` 和已安装的模型名，密钥留空。远程地址需要 HTTPS。
-- **本机 CLI** 打开设置时会在 Daysill 的 PATH 中查找已适配的工具。新装工具后可点**检测整理工具**，系统环境变量有改动时可能需要从托盘退出再打开。只列出检测到的程序。核对程序位置，点击**检查并保存**后再确认预览。当前支持 Codex、Claude Code、Antigravity CLI、Grok Build、DeepSeek Harness 和 Gemini CLI 的单次调用协议。
+- **本机工具** 打开设置时会在 Daysill 的 PATH 中查找已适配的工具。新装工具后可点**检测整理工具**，系统环境变量有改动时可能需要从托盘退出再打开。只列出检测到的程序。核对程序位置，点击**检查并保存**后再确认预览。按名称选择 Codex、Claude Code、Antigravity、Grok、DeepSeek Harness、Gemini 等已支持的本机工具。Kimi、OpenCode 及授权过只读的登记程序需要提供兼容的只读模式。发送前自动核对版本、权限和程序身份，失败不重派。
 - 检测到程序只代表本机找到了入口。Codex 和 Claude Code 会在检查时核对登录状态，其他工具检查版本及命令参数。DeepSeek Harness 使用隔离的 headless 配置，需要在 Daysill 启动环境中提供 `DEEPSEEK_API_KEY`。不要把密钥写入模型名称或项目配置。CLI 可调用远程模型，请核对[使用条件](THIRD_PARTY_NOTICES.md#cli-integration-and-redistribution)、账户额度和组织规则。读取谁的会话和选谁来整理彼此独立。
 - 默认本机时间 **09:00 和 18:00** 整理，可修改。错过时在当天启动或唤醒后补最近一个时段。只修改 Git 文件不会消耗新的整理额度。单个项目的模型请求最多等 300 秒，不自动重试或切换通道。切换模型后，仍可查看当前授权范围内有原始依据的旧回顾。
-- Daysill 单独启动的 Antigravity CLI 进程会关闭后台自更新，不影响独立使用。外部更新或移动 CLI 后，请点**核对 CLI**，检查程序路径并重新确认。未确认期间不再向此程序发送内容。重新确认同一通道的版本不会重复提交已成功整理且内容未变的项目。
+- Daysill 单独启动的 Antigravity CLI 进程会关闭后台自更新，不影响独立使用。外部更新或移动 CLI 后，请点**核对工具**，检查程序路径并重新确认。未确认期间不再向此程序发送内容。重新确认同一通道的版本不会重复提交已成功整理且内容未变的项目。
 - **敏感词替换**每行写一个词或 `项目名=代号`。在**查看发送记录**中检查最近 30 次提交尝试。规则可能漏掉敏感内容，保密项目请保持仅本地。
 
 ## 数据与更新

@@ -4,23 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import {entries,query,session,uuid,same,textOf,within,prefix} from './common.mjs';
 
-export const reviewCLI={
-  ...digestTool('codex'),
-  auth:['login','status'],
-  loggedIn:({stdout,stderr})=>/^(logged in|authenticated)\b/im.test(stdout+'\n'+stderr),
-  args({modelArgs}){
-    const args=['exec','--ephemeral','--ignore-user-config','--skip-git-repo-check','--sandbox','read-only','--json',
-      '-c','web_search="disabled"','-c','agents.enabled=false','-c','notify=[]'];
-    for(const flag of ['shell_tool','unified_exec','apps','plugins','hooks','browser_use','browser_use_external',
-      'computer_use','image_generation','view_image','skill_search','workspace_dependencies','code_mode_host'])args.push('--disable',flag);
-    return [...args,...modelArgs,'-'];
-  },
-  decode({events}){
-    if(events.at(-1)?.type==='turn.completed'&&!events.some(e=>['error','turn.failed'].includes(e.type)||
-      /tool_call|command_execution|web_search|file_change|collab/.test(e.item?.type??'')))
-      return events.findLast(e=>e.type==='item.completed'&&e.item?.type==='agent_message')?.item?.text;
-  }
-};
+export const reviewCLI=digestTool('codex');
 
 export function locate(options){
   const root=options?.root||process.env.CODEX_HOME||path.join(os.homedir(),'.codex');

@@ -37,12 +37,14 @@ npx skills add Trunks820/grow --skill grow-loop
 
 | 本机工具 | Me 保存前查漏 | Loop 工作包 | Daysill 通过本机 CLI 整理 |
 | --- | --- | --- | --- |
-| 已明确登记的 ACP v1 程序 | 需独立只读登记，并在每轮复核 | 可派单，审查需要额外的只读保障 | 仅展示登记线索 |
-| Codex、Claude Code | 登录后可选，排除当前宿主 | 内置执行和只读审查参数 | 支持 |
-| DeepSeek Harness | 不可选 | 内置执行，独立审查需要额外的只读保障 | 支持 |
-| Antigravity、Grok | 不可选 | 支持版本探测，派单需配置自定义命令 | 支持 |
-| Gemini CLI | 仅发现 | 仅发现，另可手动配置命令 | 支持 |
-| Kimi、ZCode、OpenCode | 仅发现 | 仅发现，另可手动配置命令 | 无内置整理通道 |
+| Codex、Claude Code | 排除当前助手后可选 | 内置执行和只读审查 | 支持 |
+| Antigravity、Grok、DeepSeek Harness | 按名称选择，使用前检查权限 | 按角色自动选择入口 | 支持 |
+| Gemini | 支持受限单次调用 | 需要兼容的 ACP 入口 | 支持 |
+| Kimi、OpenCode | 需命令支持并声明只读 | 需兼容入口，审查需只读 | 需命令支持并声明只读 |
+| 已登记的 ACP 程序 | 需要独立只读授权 | 可派单，审查需只读授权 | 需要只读授权 |
+| 只有桌面安装线索的程序 | 仅发现 | 仅发现 | 仅发现 |
+
+点击 Me 的「AI 查漏一次」、在 Loop 用 `agents available` 和 `use`、在 Daysill 用「检测整理工具」即可按名称选择。程序按角色核对兼容性，同一任务发出后不会自动换通道重发。登录状态未知时由所选工具报告认证问题。DSH 的隔离文本调用需要启动环境提供 `DEEPSEEK_API_KEY`。
 
 **仅发现**表示检测到安装线索，尚未核实调用方式或权限。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。显式登记后可以使用 ACP v1 stdio。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
 
