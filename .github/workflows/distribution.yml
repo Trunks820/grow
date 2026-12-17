@@ -1,0 +1,98 @@
+name: Skill distribution
+on:
+  workflow_dispatch:
+    inputs:
+      skill:
+        description: Rehearse a fast-forward update (no push)
+        required: true
+        type: choice
+        options: [grow-me, grow-loop]
+  release:
+    types: [published]
+permissions:
+  contents: read
+concurrency:
+  group: skill-distribution-${{ startsWith(github.event.release.tag_name, 'grow-loop-') && 'grow-loop' || inputs.skill || 'grow-me' }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!github.event.release.prerelease &&
+      (startsWith(github.event.release.tag_name, 'grow-me-v') || startsWith(github.event.release.tag_name, 'grow-loop-v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      product: ${{ steps.run.outputs.product }}
+      base: ${{ steps.run.outputs.base }}
+      tree: ${{ steps.run.outputs.tree }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Validate the release and simulate an existing clone
+        id: run
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          PRODUCT: ${{ inputs.skill }}
+        run: |
+          case "$TAG" in
+            grow-loop-v*) PRODUCT=grow-loop ;;
+            grow-me-v*) PRODUCT=grow-me ;;
+            '') test "$GITHUB_EVENT_NAME" = workflow_dispatch ;;
+            *) exit 1 ;;
+          esac
+          npm run check
+          node tools/distribution.mjs "$PRODUCT" "$RUNNER_TEMP/delivery" "$TAG"
+          echo "product=$PRODUCT" >> "$GITHUB_OUTPUT"
+          echo "base=$(jq -r .base "$RUNNER_TEMP/delivery/result.json")" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git -C "$RUNNER_TEMP/delivery/old-user" rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Test the upgraded stand-alone installation
+        run: npm --prefix "$RUNNER_TEMP/delivery/old-user" test
+
+  publish:
+    needs: verify
+    if: >-
+      github.repository == 'Trunks820/grow' && github.event_name == 'release' &&
+      vars.GROW_DISTRIBUTE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: skill-release
+    env:
+      PRODUCT: ${{ needs.verify.outputs.product }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Rebuild on a fresh runner and match the tested content
+        env:
+          BASE: ${{ needs.verify.outputs.base }}
+          TREE: ${{ needs.verify.outputs.tree }}
+        run: |
+          node tools/distribution.mjs "$PRODUCT" "$RUNNER_TEMP/delivery" "$TAG"
+          test "$BASE" = "$(jq -r .base "$RUNNER_TEMP/delivery/result.json")"
+          test "$TREE" = "$(git -C "$RUNNER_TEMP/delivery/old-user" rev-parse 'HEAD^{tree}')"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        id: token
+        with:
+          client-id: ${{ vars.DISTRIBUTION_CLIENT_ID }}
+          private-key: ${{ secrets.DISTRIBUTION_PRIVATE_KEY }}
+          owner: Trunks820
+          repositories: ${{ needs.verify.outputs.product }}
+          permission-contents: write
+      - name: Fast-forward only the selected repository
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          case "$PRODUCT" in grow-me|grow-loop) ;; *) exit 1 ;; esac
+          git -C "$RUNNER_TEMP/delivery/candidate.git" -c credential.helper='!gh auth git-credential' push "https://github.com/Trunks820/$PRODUCT.git" refs/heads/main:refs/heads/main

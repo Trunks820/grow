@@ -29,3 +29,14 @@
 ## 异常与回退
 
 如果任一目标仓向前移动，先核对差异，把需要保留的变化带回 grow。修正后重新预演。已经发布的版本有问题时，在 grow 做修复或恢复旧内容，更新补丁版本并发布，保留完整提交链。禁止把旧标签重新指向别的提交。
+
+## 预演和启用开关
+
+在 Actions 的 Skill distribution 中点 Run workflow，选择产品，即可只读演练。在本机 grow 仓库也可执行下面的命令。工作目录必须尚不存在。演练会克隆公开仓、在本地临时仓生成候选提交，并让旧副本执行快进拉取。
+
+    node tools/distribution.mjs grow-me ../try-grow-me
+    npm --prefix ../try-grow-me/old-user test
+    node tools/distribution.mjs grow-loop ../try-grow-loop
+    npm --prefix ../try-grow-loop/old-user test
+
+实际发布前需在 skill-release 环境配置 DISTRIBUTION_CLIENT_ID 变量和 DISTRIBUTION_PRIVATE_KEY 密钥。发布范围确认且预演通过后，再把 grow 仓库变量 GROW_DISTRIBUTE_ENABLED 设为 true。手动预演不受开关影响，永远不会推送。撤销仓库开关或撤销应用安装即可暂停后续分发。
