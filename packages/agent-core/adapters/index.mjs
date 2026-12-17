@@ -1,3 +1,4 @@
+import { acpAdapter } from './acp.mjs';
 import { selfAdapter } from './self.mjs';
 import { codexAdapter } from './codex.mjs';
 import { claudeAdapter } from './claude.mjs';
@@ -9,7 +10,8 @@ const REGISTRY = new Map([
   ['codex', codexAdapter],
   ['claude', claudeAdapter],
   ['dsh', dshAdapter],
-  ['custom-cmd', customCmdAdapter]
+  ['custom-cmd', customCmdAdapter],
+  ['acp', acpAdapter]
 ]);
 
 export function getAdapter(kind) {

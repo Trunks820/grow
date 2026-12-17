@@ -37,15 +37,30 @@ npx skills add Trunks820/grow --skill grow-loop
 
 | 本机工具 | Me 保存前查漏 | Loop 工作包 | Daysill 通过本机 CLI 整理 |
 | --- | --- | --- | --- |
+| 已明确登记的 ACP v1 程序 | 需独立只读登记，并在每轮复核 | 可派单，审查需要额外的只读保障 | 仅展示登记线索 |
 | Codex、Claude Code | 登录后可选，排除当前宿主 | 内置执行和只读审查参数 | 支持 |
 | DeepSeek Harness | 不可选 | 内置执行，独立审查需要额外的只读保障 | 支持 |
 | Antigravity、Grok | 不可选 | 支持版本探测，派单需配置自定义命令 | 支持 |
 | Gemini CLI | 仅发现 | 仅发现，另可手动配置命令 | 支持 |
 | Kimi、ZCode、OpenCode | 仅发现 | 仅发现，另可手动配置命令 | 无内置整理通道 |
 
-**仅发现**表示检测到安装线索，尚未核实调用方式或权限。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。通用 ACP 调用尚未接入。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
+**仅发现**表示检测到安装线索，尚未核实调用方式或权限。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。显式登记后可以使用 ACP v1 stdio。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
 
 在仓库根目录运行 `node skills/grow-loop/bin/grow-loop.mjs probe --local` 查看命令检测、登录和只读适配状态。检测不发送业务材料，不代表模型额度可用。
+
+## 漏检的程序怎么用
+
+从已安装的 Skill 目录运行一条登记命令。两个 Skill 共用本机登记，不需要在代码中增加品牌。下面的示例只登记位置，不会运行程序。
+
+```sh
+# 在 grow-me 目录内
+node scripts/agents.mjs add local-tool "/absolute/path/to/program"
+
+# 或在 grow-loop 目录内
+node bin/grow-loop.mjs agents add local-tool "/absolute/path/to/program"
+```
+
+如果程序提供 ACP v1 stdio 接口，可用 `--acp` 显式登记，用于 Loop 派单。独立审查还需要 `--review`、明确的只读模式和独立身份。查漏只发送经确认的脱敏材料。详见 [Me 查漏设置](skills/grow-me/README.md#漏检与-acp) 和 [Loop 派单设置](skills/grow-loop/README.md#漏检与-acp)。
 
 ## 参与开发
 

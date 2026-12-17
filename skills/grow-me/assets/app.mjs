@@ -934,13 +934,15 @@ function showPicker() {
       radio.addEventListener('change', () => {
         selected = option.tool;
         models.disabled = false;
-        models.replaceChildren(new Option('默认（' + toolNames[selected] + ' 自己选）', ''),
+        models.replaceChildren(new Option('默认（' + (toolNames[selected] ?? selected) + ' 自己选）', ''),
           ...(option.models ?? []).map(name => new Option(name, name)),
           new Option('其他（自己填）', OTHER_MODEL));
         typed.value = '';
         update();
       });
       label.append(radio, el('span', toolNames[option.tool] ?? option.tool), el('small',
+        option.acp ? 'ACP · 启动时复核只读' :
+        option.detection === 'registered' ? '已登记 · 未开启只读查漏' :
         option.detection === 'acp' ? 'ACP 配置 · 未验证只读' :
         option.detection === 'package' ? '本机安装包 · 未验证只读' :
         option.detection === 'name' ? '名称匹配 · 未确认身份' :

@@ -130,7 +130,7 @@ export async function openAi({api,openDialog,escape,accept,toast,picker,formatTi
     const agents=info.detectedAgents||[];
     const line=$('#cli-detected');
     line.hidden=!agents.length;
-    const hints={name:'名称匹配',acp:'ACP 配置',desktop:'桌面应用',package:'安装包'};
+    const hints={registered:'本机登记',name:'名称匹配',acp:'ACP 配置',desktop:'桌面应用',package:'安装包'};
     line.textContent=agents.length?'其他本机线索（未接入整理） · '+agents.map(a=>a.tool+'（'+hints[a.detection]+'）').join('、'):'';
   }
   function renderChannels(){

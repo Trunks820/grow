@@ -42,7 +42,7 @@ $runtime=[IO.Directory]::CreateDirectory((Join-Path $out 'runtime')).FullName
 $app=[IO.Directory]::CreateDirectory((Join-Path $out 'app')).FullName
 $sources=[IO.Directory]::CreateDirectory((Join-Path $out 'sources')).FullName
 $loop=[IO.Directory]::CreateDirectory((Join-Path $out 'vendor\grow-loop')).FullName
-foreach($file in 'cli.mjs','catalog.mjs','discovery.mjs','LICENSE'){
+foreach($file in 'cli.mjs','catalog.mjs','discovery.mjs','registry.mjs','LICENSE'){
   Copy-Item -LiteralPath (Join-Path $homeDir "vendor\grow-loop\$file") -Destination $loop
 }
 foreach($adapter in 'common','codex','claude_code','antigravity','dsh','grok','gemini','database','cursor','desktop'){
