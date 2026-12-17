@@ -21,6 +21,22 @@ npx skills add Trunks820/grow --skill grow-loop
 
 **已安装的用户**可以继续在原目录执行 `git pull`，原仓 [grow-me](https://github.com/Trunks820/grow-me) 和 [grow-loop](https://github.com/Trunks820/grow-loop) 的地址保留，按正式发布更新。开发中的更改先进入这里，两个渠道的版本可能不同。
 
+## 本机 AI 能做什么
+
+用当前对话主持访谈或执行工作包，只需宿主能读取 Skill 和运行命令。要把材料交给另一个 AI，请先检查工具能力和授权范围。
+
+| 本机工具 | Me 保存前查漏 | Loop 工作包 | Daysill 通过本机 CLI 整理 |
+| --- | --- | --- | --- |
+| Codex、Claude Code | 登录后可选，排除当前宿主 | 内置执行和只读审查参数 | 支持 |
+| DeepSeek Harness | 不可选 | 内置执行，独立审查需要额外的只读保障 | 支持 |
+| Antigravity、Grok | 不可选 | 支持版本探测，派单需配置自定义命令 | 支持 |
+| Gemini CLI | 仅发现 | 仅发现，另可手动配置命令 | 支持 |
+| Kimi、ZCode、OpenCode | 仅发现 | 仅发现，另可手动配置命令 | 无内置整理通道 |
+
+**仅发现**表示找到了命令、别名或常见位置的桌面安装文件。不会为了探测而启动这些工具。两个 Skill 在 PATH 中查找命令，也检查 Windows 和 macOS 下 Kimi、ZCode、OpenCode 的部分标准安装位置。通用 ACP 调用尚未接入。Daysill 的历史记录来源与模型调用分开授权，可以单独读取支持的 ZCode、OpenCode 历史。
+
+在仓库根目录运行 `node skills/grow-loop/bin/grow-loop.mjs probe --local` 查看命令检测、登录和只读适配状态。检测不发送业务材料，不代表模型额度可用。
+
 ## 参与开发
 
 开发和反馈集中在这个仓库。请用虚构示例描述问题，隐藏账号、私有路径、原始对话和项目内容。

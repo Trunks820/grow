@@ -24,7 +24,7 @@
 
 ## 首次启用
 
-先用无写权限的预演核对两仓的提交关系、文件清单和独立测试。确认授权后，才为分发配置只安装到这两个仓库的 GitHub App，授予 Contents 读写权限，使用受保护的发布环境，限制到受信任的发布标签。禁止把凭据提交到任何仓库。普通 CI 和测试进程不接触写入令牌。首发前将未合并的原仓修改先合入 grow，人工核对后再更新基线。
+先用无写权限的预演核对两仓的提交关系、文件清单和独立测试。两个分发仓各用一把只绑定本仓的可写部署密钥。每把密钥单独存放在 grow 的对应发布环境，只允许产品标签进入。禁止把凭据提交到任何仓库。普通 CI 和测试进程不接触写入令牌。首发前将未合并的原仓修改先合入 grow，人工核对后再更新基线。
 
 ## 异常与回退
 
@@ -39,4 +39,6 @@
     node tools/distribution.mjs grow-loop ../try-grow-loop
     npm --prefix ../try-grow-loop/old-user test
 
-实际发布前需在 skill-release 环境配置 DISTRIBUTION_CLIENT_ID 变量和 DISTRIBUTION_PRIVATE_KEY 密钥。发布范围确认且预演通过后，再把 grow 仓库变量 GROW_DISTRIBUTE_ENABLED 设为 true。手动预演不受开关影响，永远不会推送。撤销仓库开关或撤销应用安装即可暂停后续分发。
+分别在 `skill-release-grow-me` 和 `skill-release-grow-loop` 环境设置 `DISTRIBUTION_SSH_KEY`，限制部署标签为 `grow-me-v*` 和 `grow-loop-v*`。两个原仓各自登记对应的公钥。私钥在发布任务最后一步才交给临时 SSH agent，工作流固定 GitHub 的 Ed25519 主机公钥。主机密钥变更时先向 GitHub 核实再更新。
+
+将 grow 的仓库变量 `GROW_DISTRIBUTE_ENABLED` 设为 `true` 才允许正式分发。手动预演始终不推送。将开关改为 `false` 可暂停后续分发。部署密钥不会自动到期，需定期轮换。撤销某个产品的写权限时，移除原仓对应公钥并清除对应环境密钥。

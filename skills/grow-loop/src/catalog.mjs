@@ -8,9 +8,9 @@ export const agents = [
   { tool: 'grok', label: 'Grok', aliases: ['grok-build'], kind: 'custom-cmd', digest: 'Grok Build' },
   // An executable here is evidence of installation only. No automatic invocation.
   { tool: 'gemini', label: 'Gemini CLI', aliases: ['gemini-cli'], kind: 'custom-cmd', digest: 'Gemini CLI', detectOnly: true },
-  { tool: 'kimi', label: 'Kimi Code', aliases: ['kimi-cli'], kind: 'custom-cmd', detectOnly: true },
-  { tool: 'opencode', label: 'OpenCode', aliases: [], kind: 'custom-cmd', detectOnly: true },
-  { tool: 'zcode', label: 'ZCode', aliases: [], kind: 'custom-cmd', detectOnly: true },
+  { tool: 'kimi', label: 'Kimi Code', aliases: ['kimi-cli'], desktop: ['Kimi', 'Kimi Code'], kind: 'custom-cmd', detectOnly: true },
+  { tool: 'opencode', label: 'OpenCode', aliases: [], desktop: ['OpenCode'], kind: 'custom-cmd', detectOnly: true },
+  { tool: 'zcode', label: 'ZCode', aliases: [], desktop: ['ZCode'], kind: 'custom-cmd', detectOnly: true },
   { tool: 'cursor', label: 'Cursor', aliases: ['cursor-agent'] }
 ];
 

@@ -59,10 +59,11 @@ export function changeReviewer(current, data, fromHost) {
     const options = tools.filter(tool => tool !== data.host).flatMap(tool => {
       const o = data.options.find(entry => entry?.tool === tool);
       if (!o || !data.host) return [];
-      const readOnly = canCheckGaps(tool) && o.readOnly === true;
+      const detection = ['desktop', 'alias', 'path'].includes(o.detection) ? o.detection : undefined;
+      const readOnly = !detection && canCheckGaps(tool) && o.readOnly === true;
       // A menu for the picker, never proof that the account can use a model.
       const models = Array.isArray(o.models) ? o.models.filter(validModel).slice(0, 20) : [];
-      return [{ tool, readOnly, ready: readOnly && o.authorized === true, models }];
+      return [{ tool, ...(detection && { detection }), readOnly, ready: readOnly && o.authorized === true, models }];
     });
     return { ...next, stage: 'pick', host: data.host, hostModel: data.hostModel, options, explicitHost: current.explicitHost,
       invalidated: stage !== 'discover' };

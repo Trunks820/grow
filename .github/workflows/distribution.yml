@@ -62,7 +62,7 @@ jobs:
       vars.GROW_DISTRIBUTE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: skill-release
+    environment: skill-release-${{ needs.verify.outputs.product }}
     env:
       PRODUCT: ${{ needs.verify.outputs.product }}
       TAG: ${{ github.event.release.tag_name }}
@@ -82,17 +82,17 @@ jobs:
           node tools/distribution.mjs "$PRODUCT" "$RUNNER_TEMP/delivery" "$TAG"
           test "$BASE" = "$(jq -r .base "$RUNNER_TEMP/delivery/result.json")"
           test "$TREE" = "$(git -C "$RUNNER_TEMP/delivery/old-user" rev-parse 'HEAD^{tree}')"
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-        id: token
-        with:
-          client-id: ${{ vars.DISTRIBUTION_CLIENT_ID }}
-          private-key: ${{ secrets.DISTRIBUTION_PRIVATE_KEY }}
-          owner: Trunks820
-          repositories: ${{ needs.verify.outputs.product }}
-          permission-contents: write
-      - name: Fast-forward only the selected repository
+      - name: Fast-forward only this product using its own repository key
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DEPLOY_KEY: ${{ secrets.DISTRIBUTION_SSH_KEY }}
         run: |
           case "$PRODUCT" in grow-me|grow-loop) ;; *) exit 1 ;; esac
-          git -C "$RUNNER_TEMP/delivery/candidate.git" -c credential.helper='!gh auth git-credential' push "https://github.com/Trunks820/$PRODUCT.git" refs/heads/main:refs/heads/main
+          test -n "$DEPLOY_KEY"
+          umask 077
+          printf '%s\n' 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/github-host"
+          eval "$(ssh-agent -s)"
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$DEPLOY_KEY" | ssh-add -
+          unset DEPLOY_KEY
+          export GIT_SSH_COMMAND="ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/github-host -o HostKeyAlgorithms=ssh-ed25519"
+          git -C "$RUNNER_TEMP/delivery/candidate.git" push "git@github.com:Trunks820/$PRODUCT.git" refs/heads/main:refs/heads/main

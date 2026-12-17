@@ -32,7 +32,7 @@ async function catalog(ctx, choice) {
     host: report.host.tool, hostModel,
     options: report.tools.filter(t => !t.excluded).map(t => ({
       tool: t.tool, readOnly: t.adapter_read_only, authorized: t.auth_status === 'verified_by_cli',
-      models: t.models
+      models: t.models, detection: t.detection_only
     }))
   });
 }

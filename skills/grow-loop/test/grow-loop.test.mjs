@@ -6809,7 +6809,11 @@ test('one session signal names the host; none or several fall back to the proces
   delete process.env.DSH_SESSION_ID;
   const report = await probeLocalReview({ loadProcessTable: table('Cursor.exe') });
   assert.equal(report.host.tool, 'cursor');
-  assert.ok(report.tools.every(({ excluded }) => excluded === 'not_found'));
+  assert.ok(report.tools.every(entry => entry.detection_only === 'desktop'
+    ? entry.found && entry.cli_status === 'unchecked' && !report.candidates.includes(entry.tool)
+    : entry.excluded === 'not_found'));
+  assert.equal((await host({ host: 'kimi-cli' })).tool, 'kimi');
+  assert.equal((await host({ loadProcessTable: table('ZCode.exe') })).tool, 'zcode');
 });
 
 test('a reviewer registered with model "default" runs without --model and names no model to compare', () => {

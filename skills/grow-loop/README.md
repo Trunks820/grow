@@ -1,12 +1,12 @@
 # grow-loop
 
-[统一开发仓](https://github.com/Trunks820/grow) · [反馈问题](https://github.com/Trunks820/grow/issues) · 现有安装可继续在原目录运行 `git pull`。
+[统一开发仓](https://github.com/Trunks820/grow) · [反馈问题](https://github.com/Trunks820/grow/issues) · 本仓随正式版自动更新。用 Git 安装的用户可以继续在原目录运行 `git pull`。
 
 [![Tests](https://github.com/Trunks820/grow-loop/actions/workflows/test.yml/badge.svg)](https://github.com/Trunks820/grow-loop/actions/workflows/test.yml)
 [![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`grow-loop` 帮助 Codex、Claude Code、DeepSeek Harness 等宿主按工作包完成代码交付。总控按 CLI 返回的动作派活，由 CLI 运行本机验证，再由审查者关包，总控登记本地提交。CLI 管理修复预算、人工门禁、教训和证据，其他宿主可以接着同一状态目录继续执行。[0.3.0 变更记录](CHANGELOG.md)
+`grow-loop` 帮助 Codex、Claude Code、DeepSeek Harness 等宿主按工作包完成代码交付。总控按 CLI 返回的动作派活，由 CLI 运行本机验证，再由审查者关包，总控登记本地提交。CLI 管理修复预算、人工门禁、教训和证据，其他宿主可以接着同一状态目录继续执行。[0.4.0 变更记录](CHANGELOG.md)
 
 ## 快速开始
 
@@ -41,11 +41,14 @@ node /path/to/grow-loop/bin/grow-loop.mjs next
 | 结果 | 可以确认的事 |
 | --- | --- |
 | `found` 和 `cli_status` | 找到命令、版本检查成功是两步。当前工具会被排除。 |
+| `detection_only` | 仅发现主命令（`path`）、别名（`alias`）或桌面应用（`desktop`），未调用该程序，也不会把它放入审查候选。 |
 | `auth_status` | 仅 `verified_by_cli` 表示 CLI 自报已登录。额度、目标模型权限仍未知。 |
 | `adapter_read_only` | 当前适配器是否提供只读派审参数。AGY 和 Grok 可发现，DSH 有执行适配器，三者仍需确认只读接入方式。 |
 | `cross_model_verified` | 本机探测不运行模型，始终为 `false`。不同工具可能调用同一个模型。 |
 
 选定后，总控用本次需求编号和选择指纹在每次使用前复核。你可以随时改选。失效时重新询问。这个命令不派活、不写 `.loop`、不扣审查次数。已配置工作区仍用原有的 `probe` 和 `dispatch`。[选择和复核参数](docs/ADAPTER-SPEC.md#local-reviewer-selection)
+
+可识别 PATH 上的 Kimi、ZCode、Gemini CLI 和 OpenCode，也会检查已登记的命令别名。Windows 和 macOS 还会检查 Kimi、ZCode、OpenCode 的部分常见安装目录。自定义安装位置可能无法发现。这些记录仅展示安装线索，不启动应用、不读取聊天记录，也不自动获得审查资格。
 
 ## 减少重复工作
 
@@ -165,7 +168,3 @@ grow-loop/
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-### 本机工具识别
-
-本机发现也能识别 PATH 中的 Kimi、ZCode、Gemini 和 OpenCode 命令。这四项只检查程序位置，不自动运行。识别到程序不代表已经登录、可以自动派单或符合只读审查要求。没有确认独立身份与权限时，请保留人工选择。

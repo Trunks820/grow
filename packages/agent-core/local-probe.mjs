@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { getAdapter, LOCAL_TOOLS } from './adapters/index.mjs';
 import { defaultRedactor } from './redact.mjs';
 import { localReviewDecision } from './reviewer.mjs';
@@ -49,6 +50,25 @@ async function inspectLocalTool(entry, command, timeoutMs, withModels) {
   }
 }
 
+// Only check known installation paths. Never run a desktop binary or inspect its data.
+function desktopInstall(names = []) {
+  for (const name of names) {
+    const local = process.env.LOCALAPPDATA;
+    const roots = process.platform === 'win32'
+      ? [local && path.join(local, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+      : process.platform === 'darwin' ? ['/Applications', path.join(os.homedir(), 'Applications')] : [];
+    for (const root of roots) {
+      if (!root || !path.isAbsolute(root) || root.startsWith('\\\\')) continue;
+      const candidate = process.platform === 'win32'
+        ? path.join(root, name, name + '.exe')
+        : path.join(root, name + '.app', 'Contents', 'Info.plist');
+      const file = localFile(candidate);
+      if (file) return file;
+    }
+  }
+  return null;
+}
+
 // Standalone discovery. Never load a project, run configured probe_args or write a cache/event.
 export async function probeLocalReview(options = {}) {
   const { timeoutMs = 8000, request, reviewer, reuse } = options;
@@ -74,22 +94,29 @@ export async function probeLocalReview(options = {}) {
   const dirs = (process.env.PATH ?? '').split(path.delimiter)
     .map((dir) => process.platform === 'win32' ? dir.replace(/^"(.*)"$/, '$1') : dir)
     .filter((dir) => path.isAbsolute(dir) && path.relative(cwd, dir) !== '' && !/[\\/]node_modules[\\/]\.bin[\\/]?$/.test(dir));
-  const resolved = LOCAL_TOOLS.map(({ tool, kind }) => {
-    const { cmd } = getAdapter(kind).resolveCommand({ executable: tool }, cwd);
-    return { tool, kind, command: cmd, file: localFile(cmd) };
+  const resolved = LOCAL_TOOLS.map(({ tool, kind, aliases = [], desktop, detectOnly }) => {
+    for (const name of [tool, ...aliases]) {
+      const { cmd } = getAdapter(kind).resolveCommand({ executable: name }, cwd);
+      if (!cmd) continue;
+      // Dispatch uses the canonical executable. Never probe an alias and then run a different binary.
+      const discovery = name !== tool ? 'alias' : detectOnly ? 'path' : null;
+      return { tool, kind, command: cmd, file: localFile(cmd), discovery };
+    }
+    const file = desktopInstall(desktop);
+    return { tool, kind, file, discovery: file ? 'desktop' : null };
   });
   const hostFile = resolved.find(({ tool }) => tool === host.tool)?.file;
   const seen = new Set();
-  const tools = resolved.map(({ tool, kind, command, file }) => {
+  const tools = resolved.map(({ tool, kind, command, file, discovery }) => {
     const instance = tool === selected ? options.instance ?? tool : tool;
     const entry = {
-      tool, adapter: kind, found: Boolean(file), cli_status: 'unchecked', version: null,
+      tool, adapter: kind, found: Boolean(file), ...(discovery && { detection_only: discovery }), cli_status: 'unchecked', version: null,
       auth_status: 'unknown', adapter_read_only: null, actual_model: null, models: null, excluded: null
     };
     if (!host.tool) entry.excluded = 'host_unknown';
     else if (tool === host.tool || (file && file.id === hostFile?.id)) entry.excluded = 'current_host';
     else if (!file) entry.excluded = 'not_found';
-    else if (command.includes('*') || !dirs.some((dir) => path.relative(dir, path.dirname(command)) === '')) entry.excluded = 'unsafe_path';
+    else if (command && (command.includes('*') || !dirs.some((dir) => path.relative(dir, path.dirname(command)) === ''))) entry.excluded = 'unsafe_path';
     else if (seen.has(file.id)) entry.excluded = 'duplicate';
     else if (instance === host.instance_id || instance === 'self') entry.excluded = 'same_instance';
     else if (selected && tool !== selected) entry.excluded = 'not_selected';
@@ -97,7 +124,7 @@ export async function probeLocalReview(options = {}) {
     return entry;
   });
   await Promise.all(tools.map(async (entry, index) => {
-    if (entry.excluded || LOCAL_TOOLS[index].detectOnly) return;
+    if (entry.excluded || entry.detection_only) return;
     const { command, file } = resolved[index];
     await inspectLocalTool(entry, command, timeoutMs, !selected);
     if (localFile(command)?.stamp !== file.stamp) entry.excluded = 'executable_changed';
