@@ -59,6 +59,14 @@ function fixture(t) {
       if (mode==='error') console.log('Fatal error: secret-never-return');
       if (mode==='error-event') console.log(JSON.stringify({type:'error',message:'secret-never-return'}));
       if (mode==='expired') {console.error('unknown session secret-never-return');process.exit(1);}
+      const said = text => console.log(JSON.stringify({type:'assistant',message:{content:[{type:'text',text}]}}));
+      if (mode==='code-failure') {
+        said('Added retry when amap returns 429 rate limit');
+        console.log(JSON.stringify({type:'tool_result',content:'expect(res.status).toBe(401) Unauthorized, permission denied'}));
+        process.exit(1);
+      }
+      if (mode==='auth-event') {console.log(JSON.stringify({type:'error',message:'401 Unauthorized'}));process.exit(1);}
+      if (mode==='unfinished') {said('The handler answers not logged in with 401');process.exit(0);}
       console.log(JSON.stringify({type:'result',subtype:'success',num_turns:1,result:'answer',session_id:'s1'}));
     }
   `);
@@ -118,6 +126,16 @@ test('only harmless notices are skipped, malformed events and unrecognised messa
   for (const mode of ['malformed','error']) await assert.rejects(invoke(mode,'digest'),{code:'cli_failed'});
   await assert.rejects(invoke('error-event','review'),{code:'cli_failed'});
   assert.deepEqual(calls(),['text','review','text','text','review']);
+});
+
+test('only what the CLI reports about itself can mean login or quota, never words from the work', async t => {
+  const {invoke,calls}=fixture(t);
+  for (const role of ['review','gap']) {
+    await assert.rejects(invoke('code-failure',role),{code:'cli_failed'});
+    await assert.rejects(invoke('unfinished',role),{code:'cli_failed'});
+    await assert.rejects(invoke('auth-event',role),{code:'cli_auth'});
+  }
+  assert.deepEqual(calls(),['review','review','review','text','text','text']);
 });
 
 test('single-answer drivers reject failed turns, extra tool activity or missing completion markers', () => {
