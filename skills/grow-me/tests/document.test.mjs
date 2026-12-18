@@ -355,7 +355,10 @@ test('localized status, question labels and criterion rows preserve the manifest
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
   assert.match(page, /<code>AC1<\/code> <a href="#AC1">报名人收到回执<\/a>/);
-  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}证据：消息页截图\nunverified`);
+  assert.equal(readTaskText(page, { section: 'AC1' }), `${scope} | ${action} | ${result}证据：消息页截图\n还没验（unverified）`);
+  // An older page labelled with the machine value prints it once; an unlabelled one prints the value.
+  assert.equal(readTaskText(page.replace('<strong>还没验</strong>', 'unverified'), { section: 'AC1' }).split('\n').at(-1), 'unverified');
+  assert.equal(readTaskText(page.replace('<strong>还没验</strong>', ''), { section: 'AC1' }).split('\n').at(-1), 'unverified');
   const invalidStatus = page.replace('data-status="unverified"><strong>还没验</strong>', 'data-status="">unverified');
   assert.deepEqual(validateTask(invalidStatus).errors, ['AC1: missing/invalid criterion status']);
 });

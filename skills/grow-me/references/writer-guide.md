@@ -1,6 +1,6 @@
 # Built-in writer guide
 
-Use this guide for grow-me's three-view format. If `project-requirement-writer` is installed, use its writing guidance and retain any existing task page.
+Use this guide for grow-me's three-view format. If the optional `project-requirement-writer` is installed, borrow its writing guidance; this guide's format and grow-me's shell and checks still decide. Retain any existing task page.
 
 ## Write from confirmed decisions
 

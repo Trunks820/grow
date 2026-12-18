@@ -1,6 +1,6 @@
 # Progressive writer handoff
 
-Follow the [writer guide](writer-guide.md) for grow-me's HTML format and project-requirement-writer for additional writing guidance when installed. For a **new** document, `compose-document.mjs` applies `assets/writer-shell.html` itself; do not read or copy the shell. For an existing maintained task page, preserve the page and its history. Use a validated preview sibling for early reading and atomically update the original page for final delivery.
+Follow the [writer guide](writer-guide.md) for grow-me's HTML format. The optional project-requirement-writer adds writing guidance only when it is installed; grow-me's format, shell and checks take precedence, and never start a page from its template. For a **new** document, `compose-document.mjs` applies `assets/writer-shell.html` itself; do not read or copy the shell. For an existing maintained task page, preserve the page and its history. Use a validated preview sibling for early reading and atomically update the original page for final delivery.
 
 ## Prepare rules before offering save
 
@@ -53,7 +53,7 @@ This atomically writes `<document_file>.preview.html`, validates the completed c
 
 `--url` is needed for actual publication: without it the command only writes a local preview and records no publication time. Successful publication returns `newly_published_chapters`, `chapter_timings` and `chapter_timing_file`. The service records the first accepted timestamp per chapter and job; re-publishing a chapter preserves it. Two or more newly published chapters in one invocation emit an explicit warning on stderr (also in successful JSON output), without failing the command. An existing published chapter plus one new chapter is not a batch violation. See [verification](verification.md#逐章发布时间) for the permanent timing log and how to read it.
 
-Use `/document/control` action `progress` with the current expected_session_id/expected_revision/job_id and stage `drafting`, `design`, `plan`, `acceptance` or `checking` as real work starts. The timer is elapsed time, not an estimated percentage. Avoid repeated stage-only calls while nothing changes.
+Use `/document/control` action `progress` with the current expected_session_id/expected_revision/job_id and stage `drafting`, `design`, `plan`, `acceptance` or `checking` as real work starts. Claim sets `drafting`; keep it while writing chapters, send `design`, `plan` and `acceptance` as each view starts, and `checking` before the final compose. The timer is elapsed time, not an estimated percentage. Avoid repeated stage-only calls while nothing changes.
 
 Once all pieces are ready:
 
