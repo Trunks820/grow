@@ -30,7 +30,7 @@ function distribute(name, targets) {
 
 // Deliberately list the modules: never copy unrelated files or local settings into a release.
 const common = ['acp.mjs', 'registry.mjs', 'catalog.mjs', 'cli.mjs', 'discovery.mjs', 'text-drivers.mjs', 'run-agent.mjs'];
-const modules = [...common, 'agents.mjs', 'host.mjs', 'io.mjs', 'local-probe.mjs', 'redact.mjs', 'reviewer.mjs',
+const modules = [...common, 'agents.mjs', 'host.mjs', 'io.mjs', 'local-probe.mjs', 'redact.mjs', 'reviewer.mjs', 'workspace.mjs',
   ...readdirSync(join(source, 'adapters')).filter(name => /^[a-z][a-z0-9-]*\.mjs$/.test(name)).sort().map(name => 'adapters/' + name)];
 for (const file of modules) {
   const targets = ['skills/grow-loop/src/' + file, 'skills/grow-me/vendor/grow-loop/src/' + file];
