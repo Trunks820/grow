@@ -97,6 +97,21 @@ test('the same AI can serve Me and Daysill without saving an account or choosing
   assert.equal(sent,1);
 });
 
+test('same tool is eligible only for fresh Me gap checks, with no reusable host session', async t=>{
+  const {calls,invoke}=fixture(t);
+  const options={host:'grok',hostModel:'grok-a',reviewer:'grok',reviewerModel:'grok-a',request:'session'};
+  assert.equal((await probeLocalReview(options)).reason,'current_host');
+  const me={...options,purpose:'gap'};
+  const pick=await probeLocalReview(me);
+  assert.equal(pick.action,'selected');
+  const reuse=pick.selection.fingerprint;
+  assert.equal((await probeLocalReview({...options,reuse})).reason,'current_host');
+  assert.equal((await probeLocalReview({...me,reuse})).action,'rechecked');
+  assert.equal((await probeLocalReview({...me,reuse,reviewerModel:'grok-b'})).reason,'selection_changed');
+  await assert.rejects(invoke('success','gap',{resumeSessionId:'old'}),{code:'cli_permission'});
+  assert.deepEqual(calls(),[]);
+});
+
 test('negotiate before sending, fall back only before a prompt and never replay a lost answer',async t=>{
   const {calls,invoke}=fixture(t);
   assert.equal((await invoke('old','implement')).text,'answer');
