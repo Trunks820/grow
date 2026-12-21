@@ -171,7 +171,13 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const started = new Date(status.started_at ?? Date.now());
   const generatedAt = started.toISOString();
   const local = localStamp(started);
+  // Embed the reading aids only once, in the portable final HTML.
+  const readerAssets = extension => preview ? '' : ['plan-map', 'plan-reader']
+    .map(name => readFileSync(new URL(`../assets/${name}.${extension}`, import.meta.url), 'utf8'))
+    .join('\n');
   const values = {
+    MAPCSS: readerAssets('css'),
+    MAPJS: readerAssets('js'),
     TITLE: escape(design?.title ?? tree?.topic ?? '需求梳理记录'),
     REVISION: 'source-' + status.source.revision,
     UPDATED: escape(design?.updated ?? local.day),

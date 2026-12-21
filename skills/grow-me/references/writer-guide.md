@@ -15,6 +15,12 @@ Use this guide for grow-me's three-view format. If the optional `project-require
 
 ## One HTML, three views
 
+终稿打开时先看需求地图。地图复用下方三个视图，别再写摘要、图代码或额外分片。面向复杂链路和支付等重要需求，标题点明业务结果，任务名尽量用短动宾句。把必须保留的共用规则标为全局约束。
+
+- 开发箭头只用已有的 `data-depends`。业务顺序明确时，在后续需求上标 `data-flow-after="R1"`（多个直接上游用空格分隔）。分支条件写进原有需求标题或正文，不拿清单顺序当业务顺序。
+- 新方案的设计、开发、验收概览直接从正文提取。需求首句写清可见结果，技术细节留在正文。已有明确业务场景时，给对应需求和验收行标简短的 `data-scenario="付款与重试"`，同一组沿用同名。没有明确分组就省略。原文、证据、验收责任和待定项必须保留，不为展示另写一份方案。
+- 涉及接口时，复用保存前已核对的事实和已写的方案，在开发项内给原有接口名加标记，例如 `<code data-call="entry" data-call-state="existing">POST /orders</code>` 调用 `<code data-call="save" data-call-after="entry" data-call-state="planned">OrderService.save</code>`。每个调用节点用全文唯一短名，`data-call-after` 填直接上游短名（空格分隔）。现有用 existing，计划新增用 planned，正文仍要写明区别。只知道接口名就只标名称。不要推测调用、额外扫仓、添加凭据或真实请求数据。缺少关系时地图只列节点。
+
 1. **设计方案** — Open questions, topic chapters, and remaining requirements and constraints. Canonical requirements carry `data-kind="requirement"` and a stable `id`. Use `data-kind="constraint"` and `data-global="true"` for genuinely shared constraints.
 2. **开发清单** — One numbered card per verifiable work item. Use `class="work-item"`, `data-number`, `data-kind="work"` (or `phase`), a named heading and `data-field="goal"` for the work. Show what will be observable when it is done, any prerequisites, the irreversible actions, and the status. Keep named links to the requirements, acceptance criteria and open questions in a closed `<details class="work-details">`. The shell adds the copy control there.
 3. **验收标准** — Write one four-cell `<tr>` per criterion in the acceptance part. The assembler adds the table and column labels 「验什么」「怎么做」「应该看到」「结论」. Keep the criterion's stable ID and source requirements. Follow [验收怎么写](#验收怎么写) below. Record runs only when they took place. Human acceptance is 「还没验」 until the human confirms it.

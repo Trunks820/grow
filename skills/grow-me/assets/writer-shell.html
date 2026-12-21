@@ -529,6 +529,7 @@ li {
     scroll-behavior: auto !important;
   }
 }
+{{MAPCSS}}
 </style>
 </head>
 <body>
@@ -833,6 +834,8 @@ li {
   }
   const tabs = [...document.querySelectorAll('.tabs a')],
     panels = [...document.querySelectorAll('.tab-panel')];
+  let planMap, reader;
+  {{MAPJS}}
   const directory = document.getElementById('page-directory');
   const directoryLinks = [...directory.querySelectorAll('a')];
   const compact = matchMedia('(max-width: 860px)');
@@ -857,7 +860,8 @@ li {
       else link.removeAttribute('aria-current');
     }
   }
-  function activate(panelId, focus = false) {
+  function activate(panelId, focus = false, target = null) {
+    planMap?.hide();
     panels.forEach(p => (p.hidden = p.id !== panelId));
     tabs.forEach(a => {
       const selected = a.hash === '#' + panelId;
@@ -866,27 +870,41 @@ li {
       if (selected && focus) a.focus();
     });
     markDirectory(panelId);
+    return reader?.open(panelId, target);
   }
-  function revealAnchor(hash) {
+  function revealAnchor(hash, fromTree = false) {
     const el = document.getElementById(decodeURIComponent(hash.slice(1)));
     if (!el) return null;
+    if (planMap && el.id === 'overview') {
+      reader?.closePackage();
+      planMap.show();
+      markDirectory('overview');
+      return el;
+    }
+    planMap?.hide();
     const panel = el.closest('.tab-panel');
-    if (panel) activate(panel.id);
+    // Fruit links open the original published chapter, including its transcript.
+    const destination = panel && activate(panel.id, false,
+      fromTree && el.classList.contains('chapter') ? panel.querySelector('#design') : el);
+    if (destination) return destination;
     for (let p = el; p; p = p.parentElement) if (p.tagName === 'DETAILS') p.open = true;
     markDirectory(el.id, panel?.id);
     return el;
   }
-  function revealHash() {
+  function revealHash(fromTree = false) {
     if (!location.hash) {
       activate('design-view');
+      planMap?.show();
       markDirectory('overview');
       return;
     }
-    const target = revealAnchor(location.hash);
+    const target = revealAnchor(location.hash, fromTree);
     if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
   }
   tabs.forEach((a, i) => {
-    a.addEventListener('click', () => activate(a.hash.slice(1)));
+    a.addEventListener('click', () => {
+      if (!reader) activate(a.hash.slice(1));
+    });
     a.addEventListener('keydown', e => {
       let n;
       if (e.key === 'ArrowRight') n = (i + 1) % tabs.length;
@@ -899,15 +917,31 @@ li {
       }
     });
   });
+  if (!generating && typeof createPlanMap === 'function') {
+    try {
+      planMap = createPlanMap();
+      reader = planMap?.createReader();
+    } catch (error) {
+      console.warn('增强视图无法加载，保留原文视图。', error);
+    }
+  }
   activate('design-view');
-  revealHash();
-  window.addEventListener('hashchange', revealHash);
+  revealHash(true);
+  window.addEventListener('hashchange', () => revealHash());
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href^="#"]');
-    if (!a) return;
+    if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || a.target === '_blank') return;
     const target = revealAnchor(a.hash);
-    if (target && a.hash === location.hash)
+    if (target && (reader || a.hash === location.hash)) {
+      if (reader) {
+        e.preventDefault();
+        if (a.hash !== location.hash) {
+          try { history.pushState(null, '', a.hash); }
+          catch { location.hash = a.hash; }
+        }
+      }
       requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+    }
   });
   if (!generating) {
     for (const item of nodes().filter(x => ['phase', 'work'].includes(x.dataset.kind))) {
@@ -943,6 +977,7 @@ li {
       status = document.getElementById('package-status');
     preview.hidden = false;
     preview.open = true;
+    if (reader && b.closest('.desk')) reader.showPackage();
     status.textContent = '正在从当前定义生成…';
     lastPackage = null;
     document.getElementById('package-text').value = '';
@@ -952,7 +987,7 @@ li {
       lastPackage = result;
       document.getElementById('package-text').value = result.text;
       status.textContent = '已生成任务包。开始前请核对当前方案。';
-      preview.scrollIntoView({
+      if (!preview.closest('dialog')) preview.scrollIntoView({
         block: 'start',
         behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'auto'
       });
@@ -960,7 +995,7 @@ li {
       if (serial !== buildSerial) return;
       document.getElementById('record-check').textContent = err.message;
       status.textContent = '任务包暂未生成，请查看记录信息。';
-      preview.scrollIntoView({ block: 'start' });
+      if (!preview.closest('dialog')) preview.scrollIntoView({ block: 'start' });
     }
   });
   async function freshPackage() {
