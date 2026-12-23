@@ -657,6 +657,13 @@ async function serve(arg, output) {
             )
               throw new InputError('invalid heartbeat', 400);
             const existing = progress.heartbeats.get(data.heartbeat_id);
+            // A cancelled review must not keep a later round looking active.
+            if (data.action !== 'stop' && data.review_ticket !== undefined &&
+                (progress.gapCheck !== 'checking' || runtimeLog.reviewer?.stage !== 'running' ||
+                 data.review_ticket !== runtimeLog.reviewer.ticket)) {
+              if (existing?.ownerPid === data.owner_pid) progress.endHeartbeat(data.heartbeat_id, 'requested');
+              return json(res, 200, { active: false });
+            }
             if (
               data.action !== 'stop' &&
               !progress.ended.has(data.heartbeat_id) &&
@@ -764,13 +771,15 @@ async function serve(arg, output) {
             throw new InputError('查漏状态已变，请重新短查。', 409);
           const next = changeReviewer(current, data, fromHost);
           runtimeLog.recordReviewer(next, tree.revision);
+          if (fromHost) progress.renewWorkLease();
           if (!fromHost) progress.userEvent('reviewer');
           broadcastChange('reviewer');
-          return json(res, 200, { reviewer: next });
+          return json(res, 200, { reviewer: next, gap_timing: runtimeLog.gapTiming });
         }
         if (url.pathname === '/gap-check') {
           gapCheck(data);
-          return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck });
+          return json(res, 200, { revision: tree.revision, gap_check: progress.gapCheck,
+            ...(runtimeLog.gapTiming && { gap_timing: runtimeLog.gapTiming }) });
         }
         if (['choice','checking'].includes(progress.gapCheck) && ['/round', '/finish'].includes(url.pathname))
           throw new InputError('请通过 /gap-check 提交本次结果或跳过查漏。', 409);

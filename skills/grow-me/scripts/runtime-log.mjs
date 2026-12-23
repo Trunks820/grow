@@ -36,13 +36,25 @@ export class RuntimeLog {
     const t = this.gapTiming;
     if (!t || t.elapsed_ms != null) return;
     if (e.event === 'reviewer') {
-      if (e.choice?.stage === 'running') t.run_at = e.at;
-      if (['reviewed', 'failed'].includes(e.choice?.stage) && t.run_at != null)
+      const stage = e.choice?.stage;
+      if (stage === 'ready') {
+        t.ready_at = e.at;
+        t.selection_ms = Math.max(0, e.at - t.started_at);
+      }
+      if (stage === 'running') {
+        t.run_at = e.at;
+        if (t.ready_at != null) t.ready_to_run_ms = Math.max(0, e.at - t.ready_at);
+      }
+      if (['reviewed', 'failed'].includes(stage) && t.run_at != null) {
+        t.returned_at = e.at;
         t.run_ms = Math.max(0, e.at - t.run_at);
+      }
     }
     if ((e.event === 'gap_check' && ['clear','asked','skipped','unavailable'].includes(e.status)) ||
-        (e.event === 'user_event' && e.kind === 'request_plan'))
+        (e.event === 'user_event' && e.kind === 'request_plan')) {
       t.elapsed_ms = Math.max(0, e.at - t.started_at);
+      if (t.returned_at != null) t.after_return_ms = Math.max(0, e.at - t.returned_at);
+    }
   }
   append(event, detail = {}, at = Date.now()) {
     const entry = {

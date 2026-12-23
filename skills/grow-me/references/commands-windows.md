@@ -23,7 +23,7 @@ node "<skill>/scripts/server.mjs" --state "<workspace>/tree.json" --document "<w
 
 保持后台任务运行，用新回执里的 URL 和原 session 再短查。成功后才把该地址给用户。
 
-**A. 宿主后台命令结束能唤回 AI**：发布一轮或 offer 后，用宿主后台运行 `node "<skill>/scripts/check.mjs" --url "http://127.0.0.1:<port>" --session "<UUID>" --wait`，然后结束本条回复。空闲到期自动续等，收到用户事件才正常返回。
+**A. 宿主后台命令结束能唤回 AI**。发布一轮或 offer 后，用宿主后台运行 `node "<skill>/scripts/check.mjs" --url "http://127.0.0.1:<port>" --session "<UUID>" --brief --wait`，然后结束本条回复。空闲到期自动续等，查漏选人时继续等用户确认。查漏运行使用[自带心跳](gap-check.md)。
 
 **B. 做不到后台唤回**：本条回复内执行上面的 `--wait` 命令，等待同一进程返回。只有无法保持进程时才每约 10 秒短查。输出仅当前助手可见时可加 `--with-context`，回执已有 `context` 时省去单独获取 `/context`。
 

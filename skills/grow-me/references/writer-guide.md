@@ -154,7 +154,7 @@ Use space-separated IDs in `data-questions="deferred-timing Q1"` on every work i
 
 ## Assemble and publish progressively
 
-Follow [progressive-writer.md](progressive-writer.md). Write UTF-8 JSON parts bound to the exact session, revision, digest and job. After each actual chapter is finished, assemble and publish its preview so the fruit becomes readable. Use progress stages for real work, never raw model tokens or SSE payloads.
+Follow [progressive-writer.md](progressive-writer.md). Deliver each completed chapter once with `compose-document.mjs --chapter <id> --explanation -` and the current context, tree, parts directory and local URL. The command binds its JSON part to the frozen session, revision, digest and job and publishes the preview in that same call. Check the receipt before writing the next chapter. Use progress stages for real work, never raw model tokens or SSE payloads.
 
 Final assembly requires every chapter and all three view parts. Run the final command in the progressive guide, then check readable static content before posting `ready`.
 

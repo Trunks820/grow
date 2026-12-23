@@ -4,7 +4,7 @@ import { packNeeds } from './handoff.mjs';
 import { summarizeLessons } from './lesson-cards.mjs';
 import { buildRedactor } from './redact.mjs';
 import { EXECUTABLE_NOT_FOUND, infraErrorLabel, TOOL_SILENT_EXIT } from './adapters/base.mjs';
-import { getBudgets, getPackDef, getTierReviews, resumeFromGate, reviewerProblem, TIER_LABELS, tierKey } from './router.mjs';
+import { getBudgets, getPackDef, getTierReviews, resumeFromGate, reviewerProblem, runPackCommand, TIER_LABELS, tierKey } from './router.mjs';
 import { parseBlockedParts } from './task-builder.mjs';
 import { checkDependencies, explainBlock, selectActivePack } from './schedule.mjs';
 import { readEvents, readJsonSafe, readManifest, syncManifestIntoState, writeManifestWithReason } from './state.mjs';
@@ -411,7 +411,36 @@ export function dispatchStillRunning(run) {
   }
 }
 
-function currentStop(ctx, pack, question) {
+// A CLI exit is not a recorded transition. Match the latest start by run ID,
+// ignoring late finishes of superseded runs and unrelated ledger activity.
+export function dispatchReceipt(pack, events) {
+  if (!pack || pack.inflight_run?.kind === 'self') return null;
+  const run = pack.inflight_run;
+  const index = events.findLastIndex(e => e.pack_id === pack.id && e.type === 'dispatch_started');
+  const start = run && run.run_id !== events[index]?.run_id ? null : events[index];
+  if (!run && (!start?.run_id || start.executor_tool === 'self')) return null;
+  const id = run?.run_id ?? start?.run_id;
+  let finish, recorded = false;
+  for (let i = index + 1; start && i < events.length; i++) {
+    const e = events[i];
+    if (e.pack_id !== pack.id || (e.run_id && e.run_id !== id)) continue;
+    if (e.type === 'dispatch_finished') finish = e;
+    if (['implement_completed', 'implement_blocked', 'review_recorded', 'infra_failure',
+      'repair_scheduled', 'escalated_to_tier2', 'gate_paused', 'gate_resumed',
+      'pack_completed_externally'].includes(e.type)) recorded = true;
+  }
+  const alive = dispatchStillRunning(run);
+  const since = Date.now() - Date.parse(finish?.ts);
+  return {
+    run_id: id, stage: run?.stage ?? start?.stage, started_at: run?.started_at ?? start?.started_at ?? start?.ts,
+    finished_at: finish?.ts ?? null, status: finish?.status ?? null,
+    run_ms: Number.isFinite(finish?.elapsed_seconds) ? Math.round(finish.elapsed_seconds * 1000) : null,
+    since_finish_ms: since >= 0 ? since : null,
+    unconfirmed: run ? !alive : !recorded
+  };
+}
+
+function currentStop(ctx, pack, question, dispatch) {
   const { loop_status: loopStatus } = ctx.state;
   if (question) {
     const isPackGate = pack?.status === 'PAUSED_FOR_HUMAN' && !ctx.manifestChange;
@@ -430,7 +459,10 @@ function currentStop(ctx, pack, question) {
   }
   const phase = pack.status === 'READY_TO_COMMIT' ? 'COMMIT' : pack.status;
   const run = pack.inflight_run;
-  if (dispatchStillRunning(run)) {
+  if (dispatch?.unconfirmed && ['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(phase)) {
+    return { phase, waiting_for: 'coordinator', reason: 'DISPATCH_UNCONFIRMED', next_command: null };
+  }
+  if (run && run.kind !== 'self' && !dispatch?.unconfirmed) {
     return { phase, waiting_for: 'executor', reason: 'DISPATCH_RUNNING', next_command: null };
   }
   if (run?.kind === 'self' && !run.route_changed) {
@@ -447,7 +479,9 @@ function currentStop(ctx, pack, question) {
     REVIEW: NEXT_COMMANDS.review,
     COMMIT: NEXT_COMMANDS.commit
   };
-  return { phase, waiting_for: 'coordinator', reason: null, next_command: commands[phase] ?? NEXT_COMMANDS.next };
+  const batch = ['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(phase)
+    ? runPackCommand(ctx, pack, getPackDef(ctx.manifest, pack.id), { suggestPreview: true }) : null;
+  return { phase, waiting_for: 'coordinator', reason: null, next_command: batch ?? commands[phase] ?? NEXT_COMMANDS.next };
 }
 
 function coreIdeasStatus(manifest, state) {
@@ -462,13 +496,24 @@ function coreIdeasStatus(manifest, state) {
   };
 }
 
-export function buildShellStatus(ctx) {
+export function buildShellStatus(ctx, { brief = false, events = readEvents(ctx.paths.eventsPath) } = {}) {
   const { state, config, manifest, paths } = ctx;
   const activeId = state.active_pack_id ?? selectActivePack(state, manifest);
   const activePack = state.packs[activeId];
   const question = buildQuestion(ctx, activePack);
-  const lessons = summarizeLessons(ctx, readEvents(paths.eventsPath));
   const redactor = buildRedactor(config?.redaction?.extra_patterns || []);
+  const dispatch = dispatchReceipt(activePack, events);
+  const now = { pack_id: redactor.redactString(activeId), ...currentStop(ctx, activePack, question, dispatch) };
+  const receipt = dispatch ? { dispatch: redactor.redactValue(dispatch) } : {};
+  if (brief && ['NEEDS_FILL', 'BLOCKED_DEPENDENCY'].includes(question?.kind)) {
+    now.waiting_for = 'coordinator';
+    now.next_command = NEXT_COMMANDS.next;
+  }
+  if (brief) return {
+    schema: 'grow-loop.brief/1', loop_status: state.loop_status, now, ...receipt,
+    ...(question && { question: { id: question.id, kind: question.kind, title: question.title } })
+  };
+  const lessons = summarizeLessons(ctx, events);
   const packDefs = new Map(manifest.packs.map((pack) => [pack.id, pack]));
   const packs = state.pack_order.map((id) => {
     const pack = state.packs[id];
@@ -496,7 +541,7 @@ export function buildShellStatus(ctx) {
     schema: 'grow-loop.status/1',
     loop_status: state.loop_status,
     active_pack_id: redactor.redactString(state.active_pack_id ?? null),
-    now: { pack_id: redactor.redactString(activeId), ...currentStop(ctx, activePack, question) },
+    now, ...receipt,
     packs,
     pending: {
       manifest_change: ctx.manifestChange ?? null,

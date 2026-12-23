@@ -1524,8 +1524,9 @@ test('registered ACP review is checked, isolated and bound to a human choice',as
   const pick=await progress(), revision=(await s.state()).revision;
   assert.equal(pick.options.find(o=>o.tool==='fixture-acp').ready,true);
   assert.equal((await s.post('/reviewer',{action:'choose',ticket:pick.ticket,tool:'fixture-acp',model:'',remember:true,expected_revision:revision})).status,200);
-  await invoke(check);
-  const args=[reviewer,'--url',s.url,'--session','v2-regression','--revision',String(revision),'--reviewer','fixture-acp','--reviewer-model','default'];
+  const ready=await invoke([...check,'--wait','--brief','--with-context']);
+  const args=[reviewer,'--url',s.url,'--session',ready.gap_context.session_id,'--revision',String(revision),
+    '--instance',ready.instance_id,'--ticket',ready.reviewer.ticket,'--reviewer','fixture-acp','--reviewer-model','default'];
   assert.equal((await invoke([...args,'--dry-run'])).invoked,false);
   assert.throws(()=>readFileSync(trace),{code:'ENOENT'});
   const child=spawn(process.execPath,[...args,'--run'],{env,stdio:'pipe'});

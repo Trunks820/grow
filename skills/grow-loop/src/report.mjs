@@ -130,7 +130,7 @@ export function buildProgressReport(ctx, { brief = false } = {}) {
   const manifest = readManifest(paths.manifestSnapshotPath) ?? ctx.manifest;
   if (brief) return briefReport({ ...ctx, manifest }, show);
   const events = readEvents(paths.eventsPath);
-  const shell = buildShellStatus(ctx);
+  const shell = buildShellStatus(ctx, { events });
   const aborted = state.loop_status === 'ABORTED';
   const packs = state.pack_order.map((id) => state.packs[id]);
 
@@ -251,7 +251,8 @@ function briefReport(ctx, show) {
   } else {
     const id = active ? compact(active.id, 14) : '';
     const title = active && active.title !== active.id && !question ? ' ' + compact(active.title, 18) : '';
-    const phase = now.reason === 'EVIDENCE_INCOMPLETE' ? '总控补证' : label(now.phase);
+    const phase = now.reason === 'DISPATCH_UNCONFIRMED' ? '派单结果待核对，勿重派' :
+      now.reason === 'EVIDENCE_INCOMPLETE' ? '总控补证' : label(now.phase);
     lines.push([total, id + title, question ? '' : phase].filter(Boolean).join(' · '));
     if (active && !question && ['REVIEW','COMMIT'].includes(now.phase)) {
       const verify = active.last_verify;

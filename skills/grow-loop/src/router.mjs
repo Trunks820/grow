@@ -7,7 +7,7 @@ import { repoRelativePath } from './scope-paths.mjs';
 import { packFillSteps, packNeeds } from './handoff.mjs';
 import { ambiguityGate, approvedEffectKeys, effectGate, pendingEffects, pendingQuestions, questionGroups, refreshQuestions } from './question-scope.mjs';
 import { acceptanceEvidenceFromNote, packAcceptance, reviewedAcceptance } from './acceptance.mjs';
-import { parseBlockedParts, taskBriefWarnings } from './task-builder.mjs';
+import { matchesPreview, parseBlockedParts, taskBriefWarnings, taskFingerprint } from './task-builder.mjs';
 import { getVerificationCommands } from './verify.mjs';
 import { ALLOWED_GATE_REASONS, createGate, PREFLIGHT_GATE_REASONS } from './gate.mjs';
 import { deferInRoundTechDebt, inRoundTechDebt, recordReviewTechDebt } from './tech-debt.mjs';
@@ -328,6 +328,30 @@ export function startOrAdvanceActivePack(ctx, packId = null) {
   return buildNextDirective(ctx, pack, packDef);
 }
 
+// A suggestion only. run-pack checks the live plan, full fingerprint and worktree again.
+export function runPackCommand(ctx, pack, def, { suggestPreview = false } = {}) {
+  const { state, config } = ctx;
+  if (!def || state.loop_status !== 'RUNNING' || pack.id !== state.active_pack_id ||
+      !/^[\w.][\w.-]*$/.test(pack.id) || pack.gate || pack.evidence_pending ||
+      Object.values(state.packs).some(p => p.inflight_run) || def.external_effects?.length ||
+      !['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(pack.status) ||
+      (pack.status !== 'REVIEW' && !getVerificationCommands(config, def).length) ||
+      (config.verification?.baseline && !readVerificationBaseline(ctx.paths.baselinePath))) return null;
+  const instance = pack.status === 'REVIEW' ? resolveTierInstance(config, 'reviewer', pack)
+    : pack.active_instance || resolveTierInstance(config, pack.current_tier || 'tier1');
+  if ((config.executors?.[instance]?.kind ?? 'self') === 'self') return null;
+  if (pack.status !== 'VERIFY') {
+    const stage = pack.status.toLowerCase();
+    if (!pack.prepared_run?.brief_digest || !matchesPreview(pack, stage, instance,
+      taskFingerprint(ctx, pack, def, stage, instance))) {
+      if (!suggestPreview) return null;
+      return stage === 'review' ? NEXT_COMMANDS.review + ' --dry-run' : NEXT_COMMANDS.dryRun;
+    }
+  }
+  if (buildRedactor(config?.redaction?.extra_patterns || []).redactString(pack.id) !== pack.id) return null;
+  return `grow-loop run-pack --pack ${pack.id}`;
+}
+
 export function buildNextDirective(ctx, pack, packDef) {
   const { stateDir, config } = ctx;
   const budgets = getBudgets(config);
@@ -370,7 +394,7 @@ export function buildNextDirective(ctx, pack, packDef) {
       new_tests_policy: config?.verification?.new_tests || 'optional',
       injected_lessons: injectedLessons('dev', pack.active_instance || resolveTierInstance(config, pack.current_tier || 'tier1')),
       pending_blocking_findings: pack.pending_blocking_findings || [],
-      next_command: `${forPack(NEXT_COMMANDS.dryRun)} (then ${forPack(NEXT_COMMANDS.dispatch)})`
+      next_command: runPackCommand(ctx, pack, packDef, { suggestPreview: true }) ?? `${forPack(NEXT_COMMANDS.dryRun)} (then ${forPack(NEXT_COMMANDS.dispatch)})`
     };
   }
 
@@ -384,7 +408,7 @@ export function buildNextDirective(ctx, pack, packDef) {
         commands: getVerificationCommands(config, packDef),
         new_tests, timeout_sec, output_encoding, retry_once
       }),
-      next_command: `${forPack(NEXT_COMMANDS.verify)} (runs global and pack commands${baseline ? ' and checks the full suite for new failures' : ''} and records exit codes); use "${forPack('grow-loop record verify --failed')} ..." only for failures found outside those commands`
+      next_command: runPackCommand(ctx, pack, packDef, { suggestPreview: true }) ?? `${forPack(NEXT_COMMANDS.verify)} (runs global and pack commands${baseline ? ' and checks the full suite for new failures' : ''} and records exit codes); use "${forPack('grow-loop record verify --failed')} ..." only for failures found outside those commands`
     };
   }
 
@@ -416,7 +440,7 @@ export function buildNextDirective(ctx, pack, packDef) {
       ...(review_mode && { review_mode }),
       read_only: true,
       previous_blocking_findings: pack.pending_blocking_findings || [],
-      next_command: `${forPack(NEXT_COMMANDS.review)} (self: ${forPack(NEXT_COMMANDS.report)})`
+      next_command: runPackCommand(ctx, pack, packDef, { suggestPreview: true }) ?? `${forPack(NEXT_COMMANDS.review)} (self: ${forPack(NEXT_COMMANDS.report)})`
     };
   }
 
@@ -789,7 +813,8 @@ export function recordEvidence(ctx, { packId, markdown }) {
   });
   saveState(ctx.stateDir, ctx.state);
   return { outcome: needsVerification ? 'ready_for_verify' : 'ready_for_review', pack_id: pack.id,
-    next_command: needsVerification ? NEXT_COMMANDS.verify : NEXT_COMMANDS.review };
+    next_command: needsVerification ? NEXT_COMMANDS.verify :
+      runPackCommand(ctx, pack, getPackDef(ctx.manifest, pack.id), { suggestPreview: true }) ?? NEXT_COMMANDS.review };
 }
 
 function getWritablePack(ctx, packId) {

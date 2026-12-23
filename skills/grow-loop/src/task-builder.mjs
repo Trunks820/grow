@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDir, getStatePaths, readVerificationBaseline } from './state.mjs';
@@ -22,7 +23,62 @@ const briefFields = {
 const emptyReport = /^(?:无|没有|暂无)[。.!！]?$/;
 export const completionSections = { reason: '原因', solution: '怎么解决的', verification: '怎么验证的' };
 // Bump when the brief format changes, so a brief prepared by an older version is rebuilt.
-export const TASK_BRIEF_FORMAT = 9;
+export const TASK_BRIEF_FORMAT = 10;
+
+export function taskFingerprint(ctx, pack, packDef, stage, instanceId) {
+  const { paths } = ctx;
+  const inputs = {
+    status: pack.status,
+    tier1_repairs: pack.tier1_repairs,
+    tier2_repairs: pack.tier2_repairs,
+    review_rounds: pack.review_rounds,
+    tier1_reviews: pack.tier1_reviews,
+    tier2_reviews: pack.tier2_reviews,
+    review_limits: [pack.tier1_review_limit, pack.tier2_review_limit],
+    repair_limits: [pack.tier1_repair_limit, pack.tier2_repair_limit],
+    current_tier: pack.current_tier,
+    active_instance: pack.active_instance,
+    last_verify: pack.last_verify,
+    findings: pack.pending_blocking_findings,
+    decisions: pack.decisions,
+    continue_pending: stage === 'implement' ? pack.continue_pending : undefined,
+    gates: pack.resolved_gates,
+    completion_note: stage === 'review' ? pack.completion_note : undefined,
+    evidence_note: stage === 'review' ? pack.evidence_note : undefined,
+    choice_answers: pack.choice_answers,
+    brief_format: TASK_BRIEF_FORMAT,
+    config: ctx.config
+  };
+  const hash = createHash('sha256').update(JSON.stringify(inputs));
+  const role = stage === 'review' ? 'review' : 'dev';
+  hash.update(JSON.stringify([
+    selectCards(ctx, packDef, { role, instance: instanceId }).map(({ id, title, do: action, why, path: file }) => [id, title, action, why, file]),
+    role === 'review' ? relatedProjectCards(ctx, packDef).map(({ id, title }) => [id, title]) : []
+  ]));
+  const files = [paths.manifestSnapshotPath, paths.techDebtJsonPath];
+  if (stage === 'implement' && ctx.config?.verification?.baseline) files.push(paths.baselinePath);
+  for (const file of files) {
+    hash.update('\0');
+    try {
+      hash.update(fs.readFileSync(file));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return hash.digest('hex');
+}
+
+export function matchesPreview(pack, stage, instance, fingerprint) {
+  const preview = pack.prepared_run;
+  if (!preview?.brief_digest || preview.instance !== instance || preview.stage !== stage ||
+      preview.fingerprint !== fingerprint || typeof preview.run_dir !== 'string' ||
+      preview.task_file !== path.join(preview.run_dir, 'task.md')) return false;
+  try {
+    return createHash('sha256').update(fs.readFileSync(preview.task_file)).digest('hex') === preview.brief_digest;
+  } catch {
+    return false;
+  }
+}
 
 function textItems(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [];
@@ -402,6 +458,7 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     lines.push('## Hard Constraints');
     lines.push('- **READ-ONLY MODE**: Do NOT edit any source files, do NOT commit/push/deploy, do NOT run destructive commands.');
     lines.push(toolCheck);
+    lines.push('- 你只负责独立只读审查，不接续开发会话。核对环境、版本、实际结果和证据位置，已有充分证据不重跑，缺证只做获准且无副作用的检查。');
     lines.push('- 以本次任务书、当前改动和本轮证据为准。续用会话时重新核对差异，不沿用旧结论。优先查阅可复核的日志，证据不足时独立复验或报没证据。');
     lines.push(blocking
       ? `- **Blocking Severities**: ${blocking} findings block package closure.`
@@ -491,6 +548,8 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     lines.push('- Work strictly within the authorized repository and package scope below.');
     lines.push(toolCheck);
     lines.push('- 续用会话时先核对本次范围、决定和当前文件，再处理未解决的问题。旧会话中的授权和验证结果不能沿用。');
+    lines.push('- 你负责实现和本会话能安全完成的逐项实测。先核对目标环境与生效版本，按授权使用实际可用的接口、页面或数据核对能力。测试环境不意味着部署。引用可复核的已有结果，勿重放写操作。');
+    lines.push('- Loop 统一运行配置的验证命令。总控仅补你无法取得的证据，说明缺哪项、受何限制和已有记录位置。不要把整体验收交给总控。');
     lines.push('- Do NOT `git commit`, `git push`, merge branches, deploy, send external messages, or modify global user CLI configs.');
     lines.push('- Do NOT echo credentials, tokens, passwords, or internal addresses.');
     lines.push('- 做不到就按下面的格式写「没做完」停下。不许删测试、放宽或注释掉断言、跳过测试，也不许用假数据或桩代码冒充完成。');

@@ -42,6 +42,10 @@ Review runs read-only.
 
 Each tier has its own review budget, `review.max_rounds` reviews (default 2), so the reviews a package used on `tier1` never leave `tier2` without any. Every version that reaches commit through the loop has been reviewed, unless the human releases it at a gate.
 
+After `next` and a standard dry run, inspect the generated brief. Follow `next_command` for `run-pack` with the original workspace and host flags. It stays on that package and stops before commit. Resolve missing evidence, uncertain dispatches, verification failures and human gates before continuing. Keep sensitive actions out of retries and use manual steps for external effects.
+
+Developers gather the acceptance evidence their own authorized tools can obtain. Loop runs repeatable verification commands. The coordinator fills only the gaps using existing records first. Review starts in a separate read-only session. A closure check may resume its own review session unless the reviewer also developed this package. Never reuse a development session for review.
+
 The package's acceptance criteria are the contract. Both the implementation and the review briefs list each criterion with the evidence it asks for (from grow-me's `acceptance_details`) and point to the project's own instructions (`VERIFY.md`, else `AGENTS.md` or `README.md`). The executor's 「怎么验证的」 gives one line per criterion: what it did and where the evidence is. Criteria marked `checker: human` are left to the human.
 
 - **The first review** of a package reviews the full package diff against its acceptance criteria, its goal, the recorded decisions, and the behaviors to preserve.

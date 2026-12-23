@@ -6318,6 +6318,8 @@ test('practice scenarios for batch 1 stop or commit where VERIFY.md says', () =>
     runCli(['next'], single);
     assert.equal(drive().action, 'PREVIEW_REQUIRED');
     const preview = runCli(['dispatch', '--dry-run'], single);
+    assert.equal(preview.next_command, 'grow-loop run-pack --pack P1');
+    assert.equal(runCli(['status', '--brief'], single).now.next_command, preview.next_command);
     const taskFile = path.join(preview.run_dir, 'task.md');
     const original = fs.readFileSync(taskFile);
     fs.appendFileSync(taskFile, 'changed after preview');

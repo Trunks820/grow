@@ -484,7 +484,7 @@ test('wait CLI stays silent across idle deadlines, reports activity and returns 
   assert.deepEqual(result.events.map(event => event.kind), ['submit']);
   assert.equal((await checkOnce(opts(running))).changed, false);
 
-  const review = waitCommand(context, running, opts(running).sessionId, ['--with-context']);
+  const review = waitCommand(context, running, opts(running).sessionId, ['--brief', '--with-context']);
   assert.equal((await running.post('/decision', {
     expected_revision: 1, id: 'delivery', answer: { option_ids: ['a'], text: '' }
   })).status, 200);

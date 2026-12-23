@@ -23,6 +23,7 @@ import {
   readEvents,
   readJsonSafe,
   readManifest,
+  readVerificationBaseline,
   rememberSession,
   resolveStateDir,
   saveState,
@@ -51,6 +52,7 @@ import {
   requirePackFields,
   resolveTierInstance,
   resumeFromGate,
+  runPackCommand,
   reviewerAssessment,
   reviewerProblem,
   startOrAdvanceActivePack,
@@ -64,8 +66,8 @@ import { agentInfo } from '../src/run-agent.mjs';
 import { identifyHost } from '../src/host.mjs';
 import { discoverInstalled } from '../src/discovery.mjs';
 import { probeAllInstances, probeDispatchVersion, probeLocalReview } from '../src/probe.mjs';
-import { buildTaskPrompt, completionSections, isScopeDirectory, parseCompletionNote, parseImplementBlockedReason, parseOutOfScopeItems, TASK_BRIEF_FORMAT, taskBriefWarnings } from '../src/task-builder.mjs';
-import { addProjectCard, describeCard, disableCard, legacyLessonNotice, loadCards, relatedProjectCards, selectCards, shareCard, textBlock } from '../src/lesson-cards.mjs';
+import { buildTaskPrompt, completionSections, isScopeDirectory, parseCompletionNote, parseImplementBlockedReason, parseOutOfScopeItems, matchesPreview, taskFingerprint, taskBriefWarnings } from '../src/task-builder.mjs';
+import { addProjectCard, describeCard, disableCard, legacyLessonNotice, loadCards, selectCards, shareCard, textBlock } from '../src/lesson-cards.mjs';
 import { generateEvidencePack } from '../src/evidence.mjs';
 import { buildProgressReport } from '../src/report.mjs';
 import { tokenSnapshot } from '../src/token-usage.mjs';
@@ -78,7 +80,7 @@ import { ALLOWED_GATE_REASONS } from '../src/gate.mjs';
 import { checkExternalCommits, readGitHeadCommit, scanOutOfScopeChanges } from '../src/git-watch.mjs';
 import { packFillSteps, packNeeds, readHandoff, sameCoreIdeas } from '../src/handoff.mjs';
 import { packDependencies, validateDependencies } from '../src/schedule.mjs';
-import { acknowledgeManifest, answerQuestion, buildQuestion, buildShellStatus, dispatchStillRunning } from '../src/shell-api.mjs';
+import { acknowledgeManifest, answerQuestion, buildQuestion, buildShellStatus, dispatchReceipt, dispatchStillRunning } from '../src/shell-api.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -116,6 +118,12 @@ function parseArgs(argv) {
 }
 
 function outJson(obj) {
+  const next = obj?.next_command ?? obj?.now?.next_command ?? obj?.next?.next_command;
+  if (next?.startsWith('grow-loop run-pack ')) {
+    const { flags } = parseArgs(process.argv.slice(2));
+    const reuse = ['repo', 'state-dir', 'host'].filter(key => flags[key] !== undefined);
+    if (reuse.length) obj.reuse_flags = reuse.map(key => '--' + key);
+  }
   process.stdout.write(JSON.stringify(obj, null, 2) + '\n');
 }
 
@@ -135,7 +143,7 @@ Usage:
   grow-loop agents check <id>
   grow-loop agents remove <id>
   grow-loop probe --local [--host <tool>] [--host-instance <id>] [--host-model <model>] [--timeout <ms>] [--request <id> --reviewer <tool> [--instance <id>] [--reviewer-model <model>] [--reuse <fingerprint>]]
-  grow-loop status    [--format shell] [--repo <dir>] [--state-dir <dir>]
+  grow-loop status    [--format shell] [--brief] [--repo <dir>] [--state-dir <dir>]
   grow-loop answer    --question <id> --option <id> [--text "<text>"] [--repo <dir>] [--state-dir <dir>]
   grow-loop manifest-ack --reason "<text>" [--repo <dir>] [--state-dir <dir>]
   grow-loop pack insert --file <pack.json> (--after <ID> | --before <ID>) --reason "<text>"
@@ -450,8 +458,9 @@ async function cmdProbe(flags) {
 function cmdStatus(flags) {
   if (flags.format !== undefined && flags.format !== 'shell') throw new Error('Use --format shell, or omit --format.');
   const ctx = loadWorkspace(flags.repo, flags['state-dir'], { allowPendingManifest: true, readOnly: true });
-  if (flags.format === 'shell') {
-    outJson(buildShellStatus(ctx));
+  if (flags.brief !== undefined && flags.brief !== true) throw Error('请单独使用 --brief。');
+  if (flags.format === 'shell' || flags.brief) {
+    outJson(buildShellStatus(ctx, { brief: !!flags.brief }));
     return;
   }
   const redactor = buildRedactor(ctx.config?.redaction?.extra_patterns || []);
@@ -691,6 +700,12 @@ function cmdTodo(sub, flags) {
 function cmdNext(flags) {
   const ctx = loadWorkspace(flags.repo, flags['state-dir']);
   const directive = startOrAdvanceActivePack(ctx);
+  if (['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(directive.action)) {
+    const pack = ctx.state.packs[directive.pack_id];
+    if (pack && (pack.inflight_run || dispatchReceipt(pack, readEvents(ctx.paths.eventsPath))?.unconfirmed)) {
+      directive.next_command = 'grow-loop status --brief';
+    }
+  }
   const notice = legacyLessonNotice(ctx);
   if (notice) saveState(ctx.stateDir, ctx.state);
   const { warnings } = lessonWarnings(ctx);
@@ -798,50 +813,6 @@ function recordReviewReport(ctx, { packId, reportPath, reviewer, reviewerModel, 
   return outcome;
 }
 
-function taskFingerprint(ctx, pack, packDef, stage, instanceId) {
-  const { paths } = ctx;
-  const inputs = {
-    status: pack.status,
-    tier1_repairs: pack.tier1_repairs,
-    tier2_repairs: pack.tier2_repairs,
-    review_rounds: pack.review_rounds,
-    tier1_reviews: pack.tier1_reviews,
-    tier2_reviews: pack.tier2_reviews,
-    review_limits: [pack.tier1_review_limit, pack.tier2_review_limit],
-    repair_limits: [pack.tier1_repair_limit, pack.tier2_repair_limit],
-    current_tier: pack.current_tier,
-    active_instance: pack.active_instance,
-    last_verify: pack.last_verify,
-    findings: pack.pending_blocking_findings,
-    decisions: pack.decisions,
-    continue_pending: stage === 'implement' ? pack.continue_pending : undefined,
-    gates: pack.resolved_gates,
-    completion_note: stage === 'review' ? pack.completion_note : undefined,
-    evidence_note: stage === 'review' ? pack.evidence_note : undefined,
-    choice_answers: pack.choice_answers,
-    brief_format: TASK_BRIEF_FORMAT,
-    config: ctx.config
-  };
-  const hash = createHash('sha256').update(JSON.stringify(inputs));
-  // The cards in this brief, and for a review the cards it must not repeat: editing a card changes the brief.
-  const role = stage === 'review' ? 'review' : 'dev';
-  hash.update(JSON.stringify([
-    selectCards(ctx, packDef, { role, instance: instanceId }).map(({ id, title, do: action, why, path: file }) => [id, title, action, why, file]),
-    role === 'review' ? relatedProjectCards(ctx, packDef).map(({ id, title }) => [id, title]) : []
-  ]));
-  const files = [paths.manifestSnapshotPath, paths.techDebtJsonPath];
-  if (stage === 'implement' && ctx.config?.verification?.baseline) files.push(paths.baselinePath);
-  for (const file of files) {
-    hash.update('\0');
-    try {
-      hash.update(fs.readFileSync(file));
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-  }
-  return hash.digest('hex');
-}
-
 function prepareDispatch(ctx, pack, packDef, stage, instanceId, suppliedTask, fingerprint) {
   const prepared = pack.prepared_run;
   const reusable = prepared?.stage === stage && prepared.instance === instanceId;
@@ -857,6 +828,7 @@ function prepareDispatch(ctx, pack, packDef, stage, instanceId, suppliedTask, fi
   let taskFile = suppliedTask;
   if (!taskFile) {
     taskFile = reusable && prepared.task_file === generatedTask && prepared.fingerprint === fingerprint && fs.existsSync(generatedTask)
+      && (!prepared.brief_digest || createHash('sha256').update(fs.readFileSync(generatedTask)).digest('hex') === prepared.brief_digest)
       ? generatedTask : buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance: instanceId });
   }
   // A brief someone else wrote carries no cards that grow-loop knows of.
@@ -956,12 +928,7 @@ async function cmdDispatch(flags, lock, ctx = loadWorkspace(flags.repo, flags['s
   }
   const fingerprint = taskFingerprint(ctx, pack, packDef, stage, instanceId);
   if (requirePreview) {
-    const preview = pack.prepared_run;
-    if (!preview?.brief_digest || preview.instance !== instanceId || preview.stage !== stage ||
-        preview.task_file !== path.join(preview.run_dir, 'task.md') ||
-        preview.fingerprint !== fingerprint ||
-        !fs.existsSync(preview.task_file) ||
-        createHash('sha256').update(fs.readFileSync(preview.task_file)).digest('hex') !== preview.brief_digest) {
+    if (!matchesPreview(pack, stage, instanceId, fingerprint)) {
       return { action: 'PREVIEW_REQUIRED', next_command: 'grow-loop dispatch --dry-run --stage ' + stage };
     }
   }
@@ -974,7 +941,7 @@ async function cmdDispatch(flags, lock, ctx = loadWorkspace(flags.repo, flags['s
 
   if (flags['dry-run']) {
     const receipt = await adapter.dryRun(adapterInput);
-    if (!suppliedTask && flags.fresh === undefined && flags.resume === undefined) {
+    if (!suppliedTask && flags.instance === undefined && flags.fresh === undefined && flags.resume === undefined) {
       prepared.brief_digest = createHash('sha256').update(fs.readFileSync(taskFilePath)).digest('hex');
     }
     pack.prepared_run = prepared;
@@ -987,7 +954,9 @@ async function cmdDispatch(flags, lock, ctx = loadWorkspace(flags.repo, flags['s
       run_id: runId,
       lessons_used: lessonsUsed
     });
-    return { run_id: runId, run_dir: runDir, dry_run: receipt, ...reviewMeta, warnings: [...warnings, ...(receipt.warnings ?? [])], ...gitCheck };
+    const next = flags.instance === undefined && stage === pack.status.toLowerCase() &&
+      !dispatchReceipt(pack, readEvents(ctx.paths.eventsPath))?.unconfirmed && runPackCommand(ctx, pack, packDef);
+    return { run_id: runId, run_dir: runDir, dry_run: receipt, ...(next && { next_command: next }), ...reviewMeta, warnings: [...warnings, ...(receipt.warnings ?? [])], ...gitCheck };
   }
 
   const startedAt = new Date().toISOString();
@@ -1507,7 +1476,8 @@ async function runPack(flags, lock) {
     if (!isDeepStrictEqual(ctx.config, config) || !isDeepStrictEqual(ctx.manifest, manifest)) {
       return stop('PLAN_CHANGED', { next_command: 'grow-loop next' });
     }
-    if (Object.values(ctx.state.packs).some(p => p.inflight_run)) {
+    if (Object.values(ctx.state.packs).some(p => p.inflight_run) ||
+        (!steps.length && !pack.gate && dispatchReceipt(pack, readEvents(ctx.paths.eventsPath))?.unconfirmed)) {
       return stop('CHECK_DISPATCH', { next_command: 'grow-loop status --format shell' });
     }
     if (pack.status === 'PENDING') return stop('PREFLIGHT_REQUIRED', { next_command: 'grow-loop next' });
@@ -1529,6 +1499,10 @@ async function runPack(flags, lock) {
       return stop(action, { missing, details, hint, next_command });
     }
     if (!['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(action)) return stop(action, { question, next_command });
+    if (def.external_effects?.length && action !== 'REVIEW') {
+      return stop('HOST_REQUIRED', { stage: action.toLowerCase(), reason: 'EXTERNAL_EFFECT',
+        hint: '核对已授权的操作及实跑记录，按阶段手动执行，不自动重放外部操作。' });
+    }
     if (!getVerificationCommands(config, def).length && action !== 'REVIEW') return stop('VERIFY_COMMANDS_REQUIRED');
     if (config.verification?.baseline && !readVerificationBaseline(ctx.paths.baselinePath)) {
       return stop('BASELINE_REQUIRED');

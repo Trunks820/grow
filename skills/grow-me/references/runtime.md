@@ -6,6 +6,10 @@
 
 ## 短查询与等待
 
+总控优先用 `check.mjs --url <origin> --session <UUID> --brief`。与 Loop 一样读 `now.phase`、`waiting_for`、`reason`、`next_command`。命令是提示，POST 仍需带原会话和修订号，不能代用户授权。普通模式沿用完整回执。失联后先短查原会话，核对版本、实例和原进程，再决定是否等待。脚本无法保证宿主会唤回助手。
+
+`--brief --wait` 在网页等选择时持续报到，直到用户选好、跳过或改答。仅私密输出可再加 `--with-context`，查漏就绪会附 `gap_context`，必须由主持人筛选脱敏。查漏命令已自行管理运行期间的心跳，无需另行启动。
+
 `check.mjs --url <origin> --session <UUID>` 是一次性命令：先 GET /state 验证身份，再读文档、进度和恢复元数据；核对 session / revision / instance 后 POST /ai/check。全部网络请求共用最多 3 秒期限。输出状态和新用户事件的元数据，不打印答案。服务不可达时退出码为 2，`status` 为 `service_closed`，`kind` 为 `offline`。
 
 短查和等待共用 `<tree.json>.cursor.json`（session_id / revision / sequence / instance），无需手写 `--after-*`。`sequence` 是用户事件序号，随提交、复核、重开、确认先出方案、保存或重试推进。`changed` 表示有新用户事件，`instance_changed` 表示实例变化。显式 `--after-revision` / `--after-sequence` / `--after-instance` 仍按同一规则筛选或比较。回看不重复计发现延迟。

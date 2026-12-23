@@ -6,7 +6,8 @@ import { startService } from './start.mjs';
 import { CheckError, localUrl } from './runtime-client.mjs';
 import { startHeartbeat, stopHeartbeat } from './heartbeat.mjs';
 import { HEARTBEAT_INTERVAL_MS } from './progress.mjs';
-import { interviewContext } from './context.mjs';
+import { gapCheckContext, interviewContext } from './context.mjs';
+import { nextStep } from './next.mjs';
 export { localUrl } from './runtime-client.mjs';
 
 const REQUEST_TIMEOUT_MS = 3000;
@@ -53,7 +54,8 @@ export async function checkOnce({
   ownerPid,
   instanceId,
   waiting = false,
-  withContext = false
+  withContext = false,
+  brief = false
 }) {
   url = localUrl(url);
   if (!sessionId)
@@ -123,9 +125,11 @@ export async function checkOnce({
   let reviewer = activity.reviewer;
   if (reviewer && ['discover', 'chosen'].includes(reviewer.stage)) {
     const { prepareReviewer } = await import('./reviewer.mjs');
-    reviewer = await prepareReviewer({
+    const ctx = {
       url, session_id: sessionId, revision: state.revision, instance_id: recovery.instance_id, hostModel
-    }, reviewer);
+    };
+    reviewer = await prepareReviewer(ctx, reviewer);
+    if (ctx.gapTiming) activity.gap_timing = ctx.gapTiming;
   }
   // Opt in only on a private host. Project exactly the /state revision just
   // acknowledged, before advancing the cursor. Default receipts stay metadata-only.
@@ -133,6 +137,8 @@ export async function checkOnce({
     && activity.stage === 'thinking' && activity.events.length && !reviewer
     && !['checking', 'choice'].includes(activity.gap_check)
     ? interviewContext(state) : null;
+  const gapContext = brief && withContext && reviewer?.stage === 'ready' && activity.gap_check === 'checking'
+    ? gapCheckContext(state) : null;
   const next = {
     session_id: sessionId,
     revision: state.revision,
@@ -148,7 +154,7 @@ export async function checkOnce({
   const temp = cursorFile + '.' + randomUUID() + '.tmp';
   writeFileSync(temp, JSON.stringify(next) + '\n', 'utf8');
   renameSync(temp, cursorFile);
-  return {
+  const receipt = {
     status:
       state.schema_version === 1
         ? 'legacy_read_only'
@@ -180,6 +186,7 @@ export async function checkOnce({
       stage: reviewer.stage, host: reviewer.host, tool: reviewer.tool, model: reviewer.model,
       ...(reviewer.stage === 'failed' && { reason: reviewer.reason || 'cli_failed' }),
       ...(reviewer.effort && { effort: reviewer.effort }),
+      ...(brief && reviewer.stage === 'ready' && { ticket: reviewer.ticket }),
       cross_model_verified: false
     } } : {}),
     instance_changed: Boolean(
@@ -210,6 +217,15 @@ export async function checkOnce({
       note: 'Discovery is recorded once per user submission; waiting_for_save does not accrue delay.'
     }
   };
+  if (!brief) return receipt;
+  const { cursor_file, timing, events, document, ...base } = receipt;
+  return {
+    ...base, now: nextStep(receipt),
+    ...(events.length && { events: events.map(({ kind, sequence, revision }) => ({ kind, sequence, revision })) }),
+    ...(receipt.status === 'document' && { document }),
+    ...(gapContext && { gap_context: gapContext }),
+    timing: { discovery_delay_ms: timing.discovery_delay_ms, gap_check: timing.gap_check }
+  };
 }
 
 export async function waitForUser({ timeoutMs = REQUEST_TIMEOUT_MS, ...options }) {
@@ -224,7 +240,8 @@ export async function waitForUser({ timeoutMs = REQUEST_TIMEOUT_MS, ...options }
         instanceId ??= receipt.instance_id;
         instanceChanged ||= receipt.instance_changed;
         // Host-side review transitions do not advance the browser's user-event cursor.
-        if (receipt.changed || ['ready', 'running', 'reviewed', 'failed'].includes(receipt.reviewer?.stage))
+        if ((receipt.changed && !(options.brief && receipt.reviewer?.stage === 'pick')) ||
+            ['ready', 'running', 'reviewed', 'failed'].includes(receipt.reviewer?.stage))
           return { ...receipt, instance_changed: instanceChanged };
       }
       const { data } = await requestJson(url, '/ai/wait', {
@@ -232,7 +249,8 @@ export async function waitForUser({ timeoutMs = REQUEST_TIMEOUT_MS, ...options }
           expected_session_id: receipt.session_id,
           expected_revision: receipt.revision,
           expected_instance_id: instanceId,
-          after_sequence: options.afterSequence ?? receipt.sequence,
+          after_sequence: options.brief && receipt.reviewer?.stage === 'pick' ? receipt.sequence :
+            (options.afterSequence ?? receipt.sequence),
           after_revision: options.afterRevision,
           owner_pid: options.ownerPid
         }),
@@ -272,7 +290,8 @@ if (isMain(import.meta.url)) {
         'node scripts/check.mjs --url <origin> --session <id> [--wait | --heartbeat | --heartbeat-stop <id>]' +
           ' [--owner-pid PID] [--after-revision R --after-sequence S --after-instance ID] [--timeout-ms 3000]',
         '--wait reports activity and waits for a user event, reusing the short-check cursor and JSON format.',
-        '--with-context includes submitted interview answers for follow-up on a private host only.',
+        '--brief returns now and recovery metadata. --brief --wait continues through reviewer selection.',
+        '--with-context includes submitted interview answers for follow-up on a private host only; with --brief also includes ready gap_context.',
         'Idle deadlines renew the wait without output.',
         'Checks and waits that return user events renew the three-minute work lease.',
         '--heartbeat resolves the AI tool ancestor before launch unless --owner-pid is supplied.',
@@ -294,6 +313,7 @@ if (isMain(import.meta.url)) {
         sessionId: arg('--session'),
         hostModel: arg('--host-model'),
         withContext: args.includes('--with-context'),
+        brief: args.includes('--brief'),
         afterRevision: number('--after-revision'),
         afterSequence: number('--after-sequence'),
         afterInstance: arg('--after-instance'),

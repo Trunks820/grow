@@ -43,7 +43,7 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
 3. 发布一轮或 offer 后等用户。预计是最后一轮时，先趁用户作答做第 4 步的集中查代码，再等：
    - **A. 后台命令结束能唤回 AI**（如 Claude Code）：用宿主后台启动 `check.mjs --wait`，然后结束本条回复；按事件回执继续。
    - **B. 做不到后台唤回**：本条回复内运行 `check.mjs --wait`，用宿主工具等待同一进程返回。只有宿主不支持保持进程时，才每约 10 秒短查。不要并开等待命令。
-   - 私密对话中，命令输出仅当前助手可见时，等待优先加 `--with-context`。公开日志或共享终端只用默认回执。
+   - 优先用 `check.mjs --brief` 看 `now` 给出的下一步。命令输出仅当前助手可见时，等待可同时加 `--with-context`。公开日志或共享终端不附回答。
    - 发现用户提交必须走 `check.mjs`（含 `--wait`）。直接读 `tree.json` 或 `curl /state` 不会向页面报到，超时后用户会看到 AI 暂停。出题或写作预计连续 3 分钟以上不发布、不查询时，按 runtime 开心跳，做完即停并短查。
 4. 每次提交、修改、换问或复核后，对照原始目标、最新答案和受影响的依赖判断还缺什么。复用仍有效的事实，别每轮重读整段对话或材料。`answered` 只表示已提交。看 `decision` 和替代关系，相关摘要截断、含否定或有歧义时从 `/state` 只取相关原话。遇到新依赖、范围变化或前后冲突，说明影响，只确认要改的部分。
    - “没看懂”的组合题拆开后，对照原题和 `unclear_options` 逐项看哪些已有答案、哪些已排除、哪些仍需取舍。`replaced` 只表示旧问法被替代。漏掉的关键取舍照常追问，用户要求先出方案时保留未决，不把暂选、漏答或旧规则的扩大解释写成定案。
@@ -54,8 +54,8 @@ description: 用本机网页逐轮澄清需求，将用户提交回传当前对�
    - 没有待追问的取舍时直接发普通 `offer`。仅在 `ideas_requested: true` 且 `ready_for_ai` 时按[核心想法](references/writer-guide.md#核心想法)归纳后放进最终 `offer`，不发 `core-ideas` 文字题，不代确认或保存。
    - 写作时再读合约的「Document handoff」、[写作指引](references/writer-guide.md)、[分章交付](references/progressive-writer.md)。本机技能目录已有 project-requirement-writer 时可借用写作建议，无需搜索或安装。格式与校验按 grow-me 执行，组装器自动套用页面。
    - 收到 `request_plan` 或查到 `plan_requested: true` 时，丢弃未发布题目，按当前答案准备 offer 并等待用户保存。
-   - 提前启用查漏的 `enabled` 在常规问题答完后直接发 `start`，不附草稿。`checking` 时按[查漏规则](references/gap-check.md)处理，只在 `reviewer.stage: "ready"` 且获准后派单，最多集中补问一轮。补答结束后恢复普通 `offer`。`waiting_for_save` 或旧版 `choice` 时只等待用户操作，不重复发布。查漏与核对核心想法均可跳过，不在聊天里再要求确认。
-5. 保存后用 `check.mjs` 回执的 `document.job_id` 执行 claim，不再新开代码调查。唯一例外：保存前没记下项目的运行和测试命令时，写验收前可以直接读 `VERIFY.md`（没有就读 `AGENTS.md` 或 README 里讲启动和测试的部分）照抄，不读代码。用 `render-chapter.mjs` 渲染冻结答案原话，AI 只写说明。**每写完一章，立刻运行 `compose-document.mjs --preview --url <local-url>` 发布成功，再写下一章。** 写法、编号、关联和定稿校验按写作指引与分章交付。交接只取方案与冻结访谈，不查代码、不估改动规模。
+   - 查漏为 `enabled` 且常规问题答完就发 `start`，不附草稿。`checking` 时按[查漏规则](references/gap-check.md)等网页选择。仅在 `reviewer.stage: "ready"` 且已授权时，由主持人核对并脱敏必要材料，运行一次 `reviewer.mjs --run`，内置预检和心跳。中断先核对原任务，禁止自动重派。最多补问一轮，之后恢复普通 `offer`。`waiting_for_save` 或旧版 `choice` 时等用户操作。
+5. 保存后只在 `requested` 时用回执的 `document.job_id` 执行 claim。沿用冻结答案和已有调查；仅缺运行命令时可从项目说明书补读，不再查代码或估规模。**按[分章交付](references/progressive-writer.md)一次交付一章正文，优先用 `compose-document.mjs --chapter … --explanation -` 一并渲染和发布，确认本章可读再写下一章。** 无法安全传入正文时使用文件方式。程序保留访谈原话，AI 只写说明。中断后先核对当前任务与已发布章节，最后校验完整方案和交接清单。
 6. 恢复后先运行 `check.mjs`，核对身份、实例和 revision；curl GET 不算轮询。服务不在时按 [恢复规则](references/runtime.md#恢复原会话) 从原文件重启后立即短查。
 7. 查漏可以使用当前工具的新会话。不得复用原会话，不把同工具或同名模型的查漏当作独立验收。若生成的 `task.manifest.json` 有 `reviewer_preference`，后续方案或代码审查前用 `node scripts/reviewer.mjs --handoff <清单路径>` 复核，按[查漏与交接](references/gap-check.md)处理。不自动派发或修改 Loop 路由。
 
