@@ -228,10 +228,14 @@ test('AC7 final assembly exports ordered packs and question assignments with an 
 
 test('shared questions keep one source ID and missing setup stays in the acceptance steps', async t => {
   const s = handoffFixture(t);
-  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"'));
-  s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后'));
+  s.put('plan', 'plan', s.plan.replace('id="W1"', 'id="W1" data-questions="Q1"') +
+    '<p id="C1" data-kind="constraint" data-global="true">不得重复通知。</p>');
+  s.put('acceptance', 'acceptance', s.acceptance.replace('报名成功后', '待核实运行命令。报名成功后') +
+    '<article id="AC3" data-kind="criterion" data-final="true" data-requirements="R1">并发报名一次。<span data-field="evidence" data-evidence="log">证据：日志</span><span data-field="status">unverified</span></article>');
   await s.assemble();
   const { packs } = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.deepEqual(packs.filter(p => p.acceptance_details.some(a => a.id === 'AC3')).map(p => p.id), ['W2']);
+  for (const pack of packs) assert.deepEqual(pack.preserve_behaviors, ['C1 · 不得重复通知。']);
   for (const pack of packs.slice(0, 2)) {
     assert.equal(pack.open_question_ids[pack.open_questions.indexOf('谁维护通知模板？')], 'Q1');
     assert.ok(!pack.open_questions.some(q => q.includes('运行命令')));
@@ -240,7 +244,7 @@ test('shared questions keep one source ID and missing setup stays in the accepta
   assert.equal(packs[1].acceptance_details[0].checker, 'ai');
 });
 
-test('confirmed answers reach linked packs verbatim and unlinked answers reach the first root pack', async t => {
+test('confirmed answers reach linked packs verbatim and unlinked answers stay in the transcript', async t => {
   const note = '  先发邮件\n<再>说 & "短信"\r ';
   const s = handoffFixture(t, frozen => {
     frozen.nodes[0].answer = { option_ids: [], text: note };
@@ -268,7 +272,7 @@ test('confirmed answers reach linked packs verbatim and unlinked answers reach t
     {
       id: 'W1',
       open_questions: ['邮件 & 短信用哪种？', '谁维护通知模板？', '谁确认交付日期？'],
-      decisions: [{ question: 'a 的真实问题', decision: '你的原话：' + note, at: null }]
+      decisions: undefined
     },
     {
       id: 'W2',
@@ -365,6 +369,13 @@ test('localized status, question labels and criterion rows preserve the manifest
   assert.match(page, /现在到哪了<\/span><p>方案定好了，开发还没开始。/);
   assert.match(page, /下一步<\/span><p>先保存报名回执。/);
   assert.match(page, /还没定的（3 件）/);
+  const structured = page.replace(goal, '<div data-field="goal"><ul><li>保存报名回执。</li></ul>' +
+    '<details><summary>技术细节</summary><p>重复请求复用回执。</p></details></div>' +
+    '<p data-field="check">联调前核实模板。</p>');
+  const [pack] = validateTask(structured, { handoff: true }).packs;
+  assert.match(pack.goal, /保存报名回执。.*重复请求复用回执。/);
+  assert.match(pack.goal, /实施前核实：联调前核实模板。/);
+  assert.deepEqual(pack.open_questions, JSON.parse(manifest).packs[0].open_questions);
   assert.match(page, /data-question-origin="user"><span [^>]*>你提的<\/span> 谁维护模板？/);
   assert.match(page, /<tbody><tr id="AC1"/);
   assert.match(page, /<details id="record-info" class="record-info">/);
@@ -504,7 +515,7 @@ const ideasPage = () => readFileSync(join(acceptanceFixtures, 'core-ideas.html')
 test('core ideas go into the handoff with their sources, and a plan without them only gets a reminder', () => {
   const { status, report } = handoffReport('core-ideas');
   assert.equal(status, 0);
-  assert.equal(report.warnings, undefined);
+  assert.deepEqual(report.warnings.map(w => w.split(' ')[0]), ['decided-scope', 'decided-pick', 'decided-place']);
   assert.equal(report.core_ideas, undefined);
   assert.deepEqual(validateTask(ideasPage(), { handoff: true }).core_ideas, {
     confirmed: false,

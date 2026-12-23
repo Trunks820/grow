@@ -125,11 +125,12 @@ async function run(args) {
       tool: choice.tool, role: 'gap', cwd, prompt, model: choice.model, effort: choice.effort,
       fingerprint: executor.agent_fingerprint ?? executor.registration_stamp
     }));
+    if (!text?.trim()) throw Error('查漏没有返回内容。');
   } catch (e) {
     const reason = ['cli_auth', 'cli_quota', 'cli_timeout', 'cli_permission', 'cli_version', 'cli_changed'].includes(e.code)
       ? e.code : 'cli_failed';
     await update(ctx, running, 'failed', { reason });
-    throw Error(e.reviewMessage ?? '未取得可靠结果，请标记 unavailable，勿重复派发。');
+    throw Error(reason + ' · ' + (e.reviewMessage ?? '未取得可靠结果，请标记 unavailable，勿重复派发。'));
   } finally {
     if (cwd) {
       // Let the child exit and release its working directory after cancellation or timeout.

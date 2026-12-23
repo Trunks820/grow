@@ -1,7 +1,8 @@
 // Browser-only projection. Original sections retain their IDs, print layout and task-package inputs.
 function createPlanReader({
   layout, overview, index, work, requirements, criteria, questions, constraints,
-  owners, checks, calls, field, targets, text, title, unique, element, button, link, symbol
+  owners, checks, calls, field, targets, text, title, unique, element, button, link, symbol,
+  firstLine, resultOf, preparations, questionText, updateMap
 }) {
   const reverse = items => new Map(items.map(item => [item, []]));
   const dependents = reverse(work), affected = reverse(questions), testers = reverse(criteria);
@@ -11,6 +12,12 @@ function createPlanReader({
     planned: '还没开始', 'in-progress': '进行中', implemented: '已实现', verified: '已验收',
     unverified: '还没验', passed: '通过', failed: '没通过', blocked: '卡住了', stale: '要重验'
   };
+  const progressLabels = {
+    ...statusLabels, developing: '开发中', verifying: '验证中', reviewing: '审查中', repair: '返工中',
+    waiting: '等你确认', ready: '待提交', committed: '已提交', external: '外部完成', stopped: '已终止',
+    removed: '已移出', evidence: '待补证', human: '待人验', revised: '按修订版通过', unknown: '待核对'
+  };
+  const live = new Map();
   for (const t of work) {
     prerequisites.set(t, unique(targets(t, 'depends')));
     pending.set(t, unique(targets(t, 'questions')));
@@ -20,13 +27,13 @@ function createPlanReader({
   }
   for (const c of criteria) {
     if (c.dataset.final !== 'true') continue;
-    const linked = targets(c, 'requirements').flatMap(r => owners.get(r) ?? []);
-    testers.set(c, unique([...testers.get(c), ...linked]));
+    testers.set(c, finalOwners(c, work, index));
   }
   for (const call of calls) endpoints.get(call.owner)?.push(call);
   for (const item of [...work, ...criteria]) labels.set(item, statusLabels[statusOf(item)] || text(field(item, 'status')) || '状态未注明');
 
   const name = item => {
+    if (item.dataset.kind === 'question') return questionText(item);
     if (!titles.has(item)) titles.set(item, item.dataset.kind === 'idea' ?
       text(item.querySelector('strong')) || title(item) : title(item));
     return titles.get(item);
@@ -45,8 +52,8 @@ function createPlanReader({
     group(parent, heading, unique(items.filter(Boolean)).map(item => reference(item)), cls);
   }
   function pendingBox(parent, items) {
-    if (items.length) group(parent, '还没定 · ' + items.length + ' 项',
-      [reference(items[0], text(items[0])), items.length > 1 && reference(index.get('decisions'), '查看全部待定事项')], 'notice');
+    if (items.length) group(parent, '需要你决定 · ' + items.length + ' 项',
+      items.map(q => reference(q, questionText(q))), 'notice');
   }
   function statusSummary(items) {
     const counts = new Map();
@@ -90,14 +97,19 @@ function createPlanReader({
   const descriptions = new Map();
   for (const x of sections) {
     const lead = x.querySelector('.chapter-conclusion') || x.querySelector('p') || x;
-    descriptions.set(x, excerpt(lead, 'h2,h3,h4,h5,h6'));
+    if (x.dataset.kind !== 'question') descriptions.set(x, firstLine(excerpt(lead, 'h2,h3,h4,h5,h6')));
   }
   for (const t of work) {
     const before = prerequisites.get(t);
-    descriptions.set(t, before.length ? '前置　' + before.map(name).join('、') : '无前置任务');
+    descriptions.set(t, before.length ? '先完成 ' + before.map(x => '第 ' + (x.dataset.number || work.indexOf(x) + 1) + ' 项').join('、') : '无前置任务');
   }
   for (const c of criteria) descriptions.set(c, excerpt(c.cells?.[2], '[data-field="evidence"]') || excerpt(c, 'h2,h3,h4,[data-field="status"]'));
-  const flagged = x => ['failed','blocked','stale'].includes(statusOf(x));
+  const flagged = x => ['failed','blocked','stale','evidence','waiting','repair'].includes(live.get(x) || statusOf(x));
+  function statusBadge(x) {
+    const mark = badge(labels.get(x), flagged(x));
+    mark.dataset.loopStatus = live.get(x) || '';
+    return mark;
+  }
   const leadIcons = {
     chapter:'M4 4h7q1 0 1 2v14q0-2-2-2H4z M20 4h-7q-1 0-1 2v14q0-2 2-2h6z',
     requirement:'M5 4h14v16H5z M8 12l3 3 5-6',
@@ -114,7 +126,7 @@ function createPlanReader({
     };
     if (v === design) {
       const lead = ideas[0]?.querySelector('strong') || chapters[0]?.querySelector('.chapter-conclusion');
-      const summary = text(lead) || (constraints.length === 1 ? name(constraints[0]) : '');
+      const summary = firstLine(text(lead)) || (constraints.length === 1 ? name(constraints[0]) : '');
       intro('方案要点', summary || '本次改动', next);
       pendingBox(rail, questions);
       if (!lead && constraints.length === 1) {
@@ -131,6 +143,7 @@ function createPlanReader({
       }
       pendingBox(rail, questions);
       refs(rail, '受待定事项影响', important);
+      group(rail, '实施前核实', preparations.map(({task,label}) => reference(task, label)));
       group(rail, '验收准备', [reference(index.get('acceptance-view'), '查看 ' + criteria.length + ' 条验收标准')]);
     } else {
       intro('验收进度', statusSummary(criteria), position);
@@ -144,55 +157,139 @@ function createPlanReader({
     }
   }
 
+  function fold(parent, label, children) {
+    if (!children.length) return;
+    const details = element('details', 'reader-fold');
+    details.append(element('summary', '', label), ...children);
+    parent.append(details);
+  }
+  // Recreate only reading elements. Never copy identifiers, task metadata or controls.
+  function point(node) {
+    const value = text(node);
+    const lead = text(node.querySelector(':scope > strong:first-child'));
+    if (lead && value.startsWith(lead) && value.length > 65) {
+      const item = element('details', 'point-more');
+      item.append(element('summary', '', lead), p(value.slice(lead.length).replace(/^[：: ]+/, '')));
+      return item;
+    }
+    return p(value);
+  }
+  function points(nodes, ordered = false) {
+    const list = element(ordered ? 'ol' : 'ul', 'reading-points');
+    for (const node of nodes) {
+      const row = element('li');
+      row.append(point(node));
+      list.append(row);
+    }
+    return list;
+  }
+  function readDesign(x, rail) {
+    const root = x.querySelector('.writer-explanation') || x;
+    const lead = root.querySelector('.chapter-conclusion') || root.querySelector(':scope > p');
+    if (lead && text(lead) !== name(x)) {
+      rail.append(element('p', 'decision-lead', firstLine(text(lead))));
+      if (text(lead) !== firstLine(text(lead))) fold(rail, '完整结论', [p(text(lead))]);
+    }
+    let heading = '', rows = [];
+    const flush = () => {
+      if (heading && /为什么|依据|取舍|技术|背景|原因/.test(heading)) fold(rail, heading, rows);
+      else if (heading) group(rail, heading, rows);
+      else rail.append(...rows);
+      rows = [];
+    };
+    for (const child of root.children) {
+      if (child === lead || child.matches('script,style,button,[hidden],.interview,[data-interview-transcript]')) continue;
+      if (child.matches('h2,h3,h4,h5,h6')) {
+        flush();
+        heading = text(child) === name(x) ? '' : text(child);
+      } else if (child.matches('ol,ul')) {
+        rows.push(points(child.children, child.matches('ol')));
+      } else if (child.matches('details')) {
+        const summary = child.querySelector('summary');
+        const body = sourceText(child).split('\n').filter(line => line !== text(summary));
+        const holder = element('div');
+        fold(holder, text(summary) || '详细说明', body.map(p));
+        rows.push(holder);
+      } else if (child.matches('p')) rows.push(point(child));
+      else if (text(child)) rows.push(...sourceText(child).split('\n').map(p));
+    }
+    flush();
+    if (!lead && !root.children.length && text(root) !== name(x)) rail.append(p(text(root)));
+  }
+  function readWork(x, rail) {
+    const goal = field(x, 'goal');
+    const outcome = resultOf(x);
+    if (outcome) group(rail, '做完能看到', [p(outcome)], 'greenbox');
+    pendingBox(rail, pending.get(x));
+    group(rail, '实施前核实', preparations.filter(entry => entry.task === x).map(entry => p(entry.label)), 'preflight');
+    if (!goal) return;
+    const tasks = [...goal.querySelectorAll(':scope > ul > li, :scope > ol > li')];
+    if (tasks.length) group(rail, '这次要做', [points(tasks)]);
+    const copy = goal.cloneNode(true);
+    copy.querySelectorAll(':scope > ul, :scope > ol, [data-field="check"]').forEach(n => n.remove());
+    const lines = sourceText(copy).split('\n').filter(line => line && line !== outcome && line !== '技术细节');
+    if (lines.length) {
+      if (!tasks.length && lines.join('').length < 100) group(rail, '这次要做', lines.map(p));
+      else fold(rail, '技术细节与实现范围', lines.map(p));
+    }
+  }
   function detailFor(x, rail) {
     const kind = x.dataset.kind;
     const head = element('div','across');
     head.append(element('h2','',name(x)));
-    if (labels.has(x)) head.append(badge(labels.get(x), flagged(x)));
+    if (labels.has(x)) head.append(statusBadge(x));
     rail.append(head);
     if (kind === 'criterion') {
       const cells = x.cells;
-      const action = excerpt(cells?.[1]);
-      if (action) group(rail, '怎么做', [p(action)]);
+      const setup = targets(x, 'setup');
+      group(rail, '准备条件', setup.map(s => p(excerpt(s))));
+      const steps = cells?.[1]?.querySelector(':scope > ol');
+      if (steps) {
+        const copy = cells[1].cloneNode(true);
+        copy.querySelectorAll(':scope > ol').forEach(n => n.remove());
+        const intro = excerpt(copy);
+        group(rail, '怎么做', [...(intro ? [p(intro)] : []), ...[...cells[1].querySelectorAll(':scope > ol')].map(list => points(list.children, true))]);
+      } else if (excerpt(cells?.[1])) group(rail, '怎么做', [p(excerpt(cells[1]))]);
       if (descriptions.get(x)) group(rail, '应该看到', [p(descriptions.get(x))], 'greenbox');
       const evidence = [...x.querySelectorAll('[data-field="evidence"]')].map(el => p(text(el)));
       if (x.dataset.checker === 'human') evidence.unshift(p('由人工确认。'));
       group(rail, '验收证据', evidence);
+      const details = [...setup, x].flatMap(el => [...el.querySelectorAll('details')]);
+      if (details.length) fold(rail, '技术验证与取证', details.map(el => p(sourceText(el))));
       const tasks = testers.get(x);
       pendingBox(rail, unique(tasks.flatMap(t => pending.get(t))));
       refs(rail, '相关开发任务', tasks);
       refs(rail, '需求依据', targets(x, 'requirements'));
     } else if (kind === 'work' || kind === 'phase') {
       const scope = scopeFor(x, { index, criteria });
-      const goal = text(field(x, 'goal'));
-      if (goal) rail.append(p(goal));
+      readWork(x, rail);
       const effects = [...(field(x, 'effects')?.querySelectorAll('li') || [])].map(text).filter(s => s && s !== '无');
       group(rail, '撤不回的动作', effects.map(p), 'notice');
-      pendingBox(rail, pending.get(x));
       const calls = endpoints.get(x);
-      group(rail, '接口与调用', calls.map(c => {
+      refs(rail, '必须保留', scope.constraints.filter(Boolean));
+      fold(rail, '接口与调用 · ' + calls.length, calls.map(c => {
         const row = element('div','kv');
         row.append(element('small','',c.caption), element('code','',c.name));
         return row;
-      }), 'greenbox');
+      }));
       refs(rail, '前置任务', scope.dependencies);
       refs(rail, '后续任务', dependents.get(x));
-      refs(rail, '关联需求', scope.requirements);
-      refs(rail, '验收标准', scope.criteria);
+      fold(rail, '关联需求 · ' + scope.requirements.length, scope.requirements.map(r => reference(r)));
+      fold(rail, '验收标准 · ' + scope.criteria.length, scope.criteria.map(c => reference(c)));
       const make = element('button', 'primary', '查看并复制任务包');
       make.type = 'button';
       make.dataset.package = x.id;
       rail.append(make);
     } else {
-      const explanation = excerpt(x, 'h2,h3,h4,h5,h6');
-      if (explanation && explanation !== name(x)) rail.append(p(explanation));
+      if (kind === 'question') rail.append(p(text(field(x, 'origin')) || '待确认'));
+      else readDesign(x, rail);
       const reqs = kind === 'requirement' ? [x] : [...x.querySelectorAll('[data-kind="requirement"]')];
       if (kind === 'question') refs(rail, '影响的任务', affected.get(x));
       else {
         const items = reqs.flatMap(r => owners.get(r) || []);
         pendingBox(rail, unique(items.flatMap(t => pending.get(t))));
-        refs(rail, '这条规则怎么落地', items);
-        refs(rail, '怎么判断做对了', reqs.flatMap(r => checks.get(r) || []));
+        fold(rail, '怎么落地', unique(items).map(t => reference(t)));
+        fold(rail, '怎么判断做对了', unique(reqs.flatMap(r => checks.get(r) || [])).map(c => reference(c)));
       }
     }
   }
@@ -215,6 +312,10 @@ function createPlanReader({
       v === views[1] ? work.length + ' 项任务 · ' + statusSummary(work) :
       groups.size + ' 组场景 · ' + criteria.length + ' 条验收';
     summary.append(element('h2','',v.name), element('small','',count));
+    v.count = summary.lastChild;
+    v.sync = element('small', 'loop-sync');
+    v.sync.hidden = true;
+    if (v !== views[0]) summary.append(v.sync);
     const actions = element('div','toolbar4');
     if (v === views[0] && questions.length) actions.append(reference(questions[0], questions.length + ' 项待确认'));
     if (v === views[1] && important.length) actions.append(reference(important[0], '定位有待定项的任务'));
@@ -247,8 +348,8 @@ function createPlanReader({
         row.append(mark, body);
         const awaiting = pending.get(x)?.length || x.dataset.kind === 'question' ||
           owners.get(x)?.some(t => pending.get(t).length);
-        if (awaiting) row.append(badge('有待定项', true));
-        if (labels.has(x) && !(awaiting && statusOf(x) === 'planned')) row.append(badge(labels.get(x), flagged(x)));
+        if (awaiting && x.dataset.kind !== 'question') row.append(badge('有待定项', true));
+        if (labels.has(x) && !(awaiting && statusOf(x) === 'planned')) row.append(statusBadge(x));
         row.append(element('span','chev','›'));
         v.list.append(row);
         v.rows.set(x, row);
@@ -271,9 +372,10 @@ function createPlanReader({
     const v = lookup.get(panelId);
     if (!v) return null;
     const x = v.rows.has(target) ? target : null;
-    // A single work item or check is already a self-contained sheet. Keep its original controls visible.
+    // Legacy single-item pages rely on inline package controls.
+    const singleLegacyWork = v === views[1] && !work[0]?.querySelector('[data-field="goal"] ul,[data-field="check"]');
     const raw = !v.rows.size || (target && target !== v.panel && !x) ||
-      (!compact && v !== views[0] && v.rows.size === 1);
+      (!compact && (v === views[2] || singleLegacyWork) && v.rows.size === 1);
     if (raw && v.current) v.rows.get(v.current).removeAttribute('aria-current');
     if (raw) v.current = x;
     showSource(v, Boolean(raw));
@@ -325,5 +427,42 @@ function createPlanReader({
     v.panel.classList.add('reader-panel');
   }
   layout.classList.add('with-reader');
+  watchLoopProgress(record.dataset.loopKey, data => {
+    for (const [v, entries] of [[views[1], data.work], [views[2], data.checks]]) {
+      for (const entry of entries) {
+        if (!Array.isArray(entry)) continue;
+        const [id, code] = entry;
+        const x = index.get(id);
+        if (!v.rows.has(x) || typeof code !== 'string' || !Object.hasOwn(progressLabels, code)) continue;
+        if (live.get(x) === code || (code === 'human' && ['passed','failed'].includes(statusOf(x)))) continue;
+        live.set(x, code);
+        labels.set(x, progressLabels[code]);
+        // Keep the original machine status for validation and package export.
+        const source = field(x, 'status');
+        if (source?.hasAttribute('data-status')) source.textContent = labels.get(x);
+        const row = v.rows.get(x);
+        const mark = row.querySelector('[data-loop-status]');
+        if (mark) mark.replaceWith(statusBadge(x));
+        else if (code !== 'planned') row.querySelector('.chev').before(statusBadge(x));
+        if (v.current === x) v.rail.querySelector('[data-loop-status]')?.replaceWith(statusBadge(x));
+      }
+      v.count.textContent = statusSummary(v.items);
+      v.lastSync = new Date(data.updated).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit'});
+      v.sync.textContent = 'Loop 同步于 ' + v.lastSync;
+      v.sync.hidden = false;
+      if (v === views[2] && !v.current && !v.raw && v.rail.childElementCount) {
+        const scroll = v.rail.scrollTop;
+        v.rail.replaceChildren();
+        overviewFor(v, v.rail);
+        v.rail.scrollTop = scroll;
+      }
+    }
+    updateMap();
+  }, connected => {
+    for (const v of views.slice(1)) {
+      v.sync.textContent = connected ? '上次同步 ' + v.lastSync + ' · 暂未连接' : '方案初始状态 · 未同步 Loop';
+      v.sync.hidden = false;
+    }
+  });
   return { open, showPackage, closePackage };
 }

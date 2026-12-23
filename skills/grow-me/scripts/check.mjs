@@ -6,6 +6,7 @@ import { startService } from './start.mjs';
 import { CheckError, localUrl } from './runtime-client.mjs';
 import { startHeartbeat, stopHeartbeat } from './heartbeat.mjs';
 import { HEARTBEAT_INTERVAL_MS } from './progress.mjs';
+import { interviewContext } from './context.mjs';
 export { localUrl } from './runtime-client.mjs';
 
 const REQUEST_TIMEOUT_MS = 3000;
@@ -51,7 +52,8 @@ export async function checkOnce({
   timeoutMs = REQUEST_TIMEOUT_MS,
   ownerPid,
   instanceId,
-  waiting = false
+  waiting = false,
+  withContext = false
 }) {
   url = localUrl(url);
   if (!sessionId)
@@ -125,6 +127,12 @@ export async function checkOnce({
       url, session_id: sessionId, revision: state.revision, instance_id: recovery.instance_id, hostModel
     }, reviewer);
   }
+  // Opt in only on a private host. Project exactly the /state revision just
+  // acknowledged, before advancing the cursor. Default receipts stay metadata-only.
+  const context = withContext && state.schema_version === 2 && state.status === 'active'
+    && activity.stage === 'thinking' && activity.events.length && !reviewer
+    && !['checking', 'choice'].includes(activity.gap_check)
+    ? interviewContext(state) : null;
   const next = {
     session_id: sessionId,
     revision: state.revision,
@@ -156,6 +164,7 @@ export async function checkOnce({
                 ? 'review'
                 : 'waiting_for_user',
     changed: activity.events.length > 0,
+    ...(context && { context }),
     events: activity.events.map(({ kind, sequence, revision, round, at }) => ({
       kind,
       sequence,
@@ -169,6 +178,7 @@ export async function checkOnce({
     ...(activity.gap_check ? { gap_check: activity.gap_check } : {}),
     ...(reviewer ? { reviewer: {
       stage: reviewer.stage, host: reviewer.host, tool: reviewer.tool, model: reviewer.model,
+      ...(reviewer.stage === 'failed' && { reason: reviewer.reason || 'cli_failed' }),
       ...(reviewer.effort && { effort: reviewer.effort }),
       cross_model_verified: false
     } } : {}),
@@ -194,6 +204,7 @@ export async function checkOnce({
       observed_at: observed,
       submission_at: activity.stage === 'waiting_for_save' ? null : (submission?.at ?? null),
       discovery_delay_ms: activity.discovery_delay_ms,
+      ...(activity.gap_timing && { gap_check: activity.gap_timing }),
       submission_kind: activity.stage === 'waiting_for_save' ? null : (submission?.cause ?? null),
       timing_file: recovery.timing_file,
       note: 'Discovery is recorded once per user submission; waiting_for_save does not accrue delay.'
@@ -212,7 +223,8 @@ export async function waitForUser({ timeoutMs = REQUEST_TIMEOUT_MS, ...options }
         receipt = await checkOnce({ ...options, url, timeoutMs, instanceId, waiting: true });
         instanceId ??= receipt.instance_id;
         instanceChanged ||= receipt.instance_changed;
-        if (receipt.changed || receipt.reviewer?.stage === 'ready')
+        // Host-side review transitions do not advance the browser's user-event cursor.
+        if (receipt.changed || ['ready', 'running', 'reviewed', 'failed'].includes(receipt.reviewer?.stage))
           return { ...receipt, instance_changed: instanceChanged };
       }
       const { data } = await requestJson(url, '/ai/wait', {
@@ -260,6 +272,7 @@ if (isMain(import.meta.url)) {
         'node scripts/check.mjs --url <origin> --session <id> [--wait | --heartbeat | --heartbeat-stop <id>]' +
           ' [--owner-pid PID] [--after-revision R --after-sequence S --after-instance ID] [--timeout-ms 3000]',
         '--wait reports activity and waits for a user event, reusing the short-check cursor and JSON format.',
+        '--with-context includes submitted interview answers for follow-up on a private host only.',
         'Idle deadlines renew the wait without output.',
         'Checks and waits that return user events renew the three-minute work lease.',
         '--heartbeat resolves the AI tool ancestor before launch unless --owner-pid is supplied.',
@@ -279,7 +292,8 @@ if (isMain(import.meta.url)) {
       const options = {
         url: arg('--url'),
         sessionId: arg('--session'),
-          hostModel: arg('--host-model'),
+        hostModel: arg('--host-model'),
+        withContext: args.includes('--with-context'),
         afterRevision: number('--after-revision'),
         afterSequence: number('--after-sequence'),
         afterInstance: arg('--after-instance'),

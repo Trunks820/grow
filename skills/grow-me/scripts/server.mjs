@@ -25,10 +25,11 @@ import {
   roundResult
 } from './model.mjs';
 import { DocumentBridge } from './document.mjs';
+import { readLoopFrame, upgradeReader } from './loop-progress.mjs';
 import { InterviewProgress, HEARTBEAT_INTERVAL_MS } from './progress.mjs';
 import { assistantConnection, assistantSilenceSeconds } from '../assets/presentation.mjs';
 import { gapCheckContext, interviewContext } from './context.mjs';
-import { recommendationView } from './recommendations.mjs';
+import { recommendationReader } from './recommendations.mjs';
 import { RuntimeLog } from './runtime-log.mjs';
 import { changeReviewer, reviewPreference } from './review-choice.mjs';
 
@@ -443,6 +444,17 @@ async function serve(arg, output) {
       }
       if (req.method === 'GET' && url.pathname === '/document/wait')
         return documents.wait(req, res, Number(url.searchParams.get('after') ?? 0), waitMs, json);
+      if (req.method === 'GET' && url.pathname === '/document/loop-progress') {
+        let frame = '';
+        if (documents.phase === 'ready') {
+          try { frame = readLoopFrame(documentFile); } catch { /* optional local progress */ }
+        }
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+          'content-security-policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'self'"
+        });
+        return res.end(frame);
+      }
       if (req.method === 'GET' && url.pathname === '/document') {
         if (url.searchParams.has('resource')) {
           const resource = documents.resource(url.searchParams.get('resource'));
@@ -459,14 +471,17 @@ async function serve(arg, output) {
           });
           return res.end(resource.content);
         }
-        const content = url.searchParams.has('download')
+        let content = url.searchParams.has('download')
           ? documents.read()
           : documents.html(url.searchParams.get('chapter'));
+        if (!url.searchParams.has('download') && documents.phase === 'ready') {
+          try { content = upgradeReader(content, documentFile); } catch { /* preserve the original offline view */ }
+        }
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
           'content-security-policy':
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'",
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-src 'self'; frame-ancestors 'none'",
           ...(url.searchParams.has('download')
             ? { 'content-disposition': 'attachment; filename="task.html"' }
             : {})
@@ -505,6 +520,7 @@ async function serve(arg, output) {
           return res.end();
         }
         if (guidanceCache.revision !== tree.revision || !guidanceCache.buf) {
+          const recommendation = recommendationReader(tree);
           guidanceCache = {
             revision: tree.revision,
             buf: Buffer.from(
@@ -514,7 +530,7 @@ async function serve(arg, output) {
                 recommendations: Object.fromEntries(
                   tree.nodes
                     .filter(n => n.recommendation)
-                    .map(n => [n.id, recommendationView(tree, n)])
+                    .map(n => [n.id, recommendation(n)])
                 )
               })
             )

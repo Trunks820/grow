@@ -38,11 +38,32 @@ function createPlanMap() {
     a.href = '#' + encodeURIComponent(target.id);
     return a;
   }
+  // These are projections only. Keep complete definitions for export and printing.
+  const firstLine = value => value.split(/(?<=[。！？])|\n/u)[0].trim();
+  const resultOf = t => {
+    const meta = [...t.querySelectorAll('.work-meta')].find(p => text(p.querySelector('strong')) === '做完能看到');
+    return text(meta).replace(/^做完能看到\s*/, '') || firstLine(sourceText(field(t, 'goal')));
+  };
+  const preparations = work.flatMap(task => [...task.querySelectorAll('[data-field="check"]')]
+    .filter(node => node.closest('[data-kind]') === task).map(node => ({ task, label: text(node) })));
+  const questionText = item => {
+    const copy = item.cloneNode(true);
+    copy.querySelector('[data-field="origin"]')?.remove();
+    return text(copy);
+  };
+  function preparationList(items) {
+    return items.map(({ task, label }) => {
+      const row = link(task, label);
+      row.classList.add('map-preparation');
+      row.prepend(element('small', '', '任务 ' + (task.dataset.number || work.indexOf(task) + 1)));
+      return row;
+    });
+  }
   // Only declared edges have direction. A shared task, similar names and document order imply none.
   const development = work.map(item => ({
     id: item.id, name: title(item), owner: item, tasks: [item], before: split(item.dataset.depends),
     caption: [item.dataset.number, text(field(item, 'status'))].filter(Boolean).join(' · '),
-    body: text(field(item, 'goal'))
+    body: resultOf(item)
   }));
   const business = requirements.map(r => ({
     id: r.id, name: title(r), owner: r, tasks: owners.get(r), before: split(r.dataset.flowAfter),
@@ -167,10 +188,12 @@ function createPlanMap() {
       group(text(box.querySelector('.label')), [element('p', '', text(box.querySelector('p')))]);
     for (const [name, items, anchor] of [['还没定的', questions, 'decisions'], ['必须保留', constraints, 'design']]) {
       if (!items.length) continue;
-      const links = items.slice(0, 2).map(x => link(x));
+      const links = items.slice(0, 2).map(x => link(x, x.dataset.kind === 'question' ? questionText(x) : title(x)));
       if (items.length > 2) links.push(link(index.get(anchor), '查看全部 ' + items.length + ' 项'));
       group(name, links);
     }
+    group('实施前核实 · ' + preparations.length + ' 项', preparationList(preparations.slice(0, 3))
+      .concat(preparations.length > 3 ? [link(index.get('plan-view'), '查看全部核实事项')] : []));
     sheet.append(element('p', 'map-guide', '点一个节点，看相关任务和验收。'));
   }
   function detail(item) {
@@ -180,7 +203,14 @@ function createPlanMap() {
       if (matchMedia('(max-width: 800px)').matches) map.scrollIntoView();
     }), element('h2', '', item.name));
     const body = item.body.startsWith(item.name + '\n') ? item.body.slice(item.name.length).trim() : item.body;
-    if (body && body !== item.name) sheet.append(element('p', 'map-body', body));
+    if (body && body !== item.name) {
+      const description = element('p', 'map-body', body);
+      if (body.length > 110) {
+        const more = element('details', 'map-more');
+        more.append(element('summary', '', '查看完整说明'), description);
+        sheet.append(more);
+      } else sheet.append(description);
+    }
     sheet.append(link(item.owner, view.source + ' ↗'));
     const tasks = item.tasks;
     const related = (n) => button(n.name, 'map-related', () => {
@@ -190,7 +220,8 @@ function createPlanMap() {
     const scope = view === views[1] ? null : scopeFor(item.owner, { index, criteria });
     const effects = unique(tasks.flatMap(t => [...(field(t, 'effects')?.querySelectorAll('li') ?? [])].map(text)))
       .filter(s => s && s !== '无');
-    group('还没定的', unique(tasks.flatMap(t => targets(t, 'questions'))).map(x => link(x)));
+    group('需要你决定', unique(tasks.flatMap(t => targets(t, 'questions'))).map(x => link(x, questionText(x))));
+    group('实施前核实', preparationList(preparations.filter(p => tasks.includes(p.task))));
     group('撤不回的动作', effects.map(s => element('p', '', s)));
     group(view.edge, item.parents.map(related));
     group(['后续任务', '下一环节', '下游调用'][views.indexOf(view)], item.children.map(related));
@@ -239,7 +270,11 @@ function createPlanMap() {
         b.title = item.name;
         const label = element('span', 'map-label');
         label.append(name);
-        if (item.caption) label.append(element('small', '', item.caption));
+        if (item.caption) {
+          const caption = element('small', '', item.caption);
+          if (v === views[0]) caption.dataset.loopTask = item.id;
+          label.append(caption);
+        }
         const glyph = item.children.length > 1 ? symbols[0] :
           item.parents.length > 1 ? 'M5 4v4q0 4 7 4t7-4V4M12 12v9m-4-4 4 4 4-4' :
           v === views[0] ? 'M5 3h10l4 4v14H5z M14 3v6h5M9 13h6M9 17h6' : symbols[views.indexOf(v)];
@@ -273,7 +308,17 @@ function createPlanMap() {
     createReader() {
       return createPlanReader({
         layout, overview, index, work, requirements, criteria, questions, constraints,
-        owners, checks, calls, field, targets, text, title, unique, element, button, link, symbol
+        owners, checks, calls, field, targets, text, title, unique, element, button, link, symbol,
+        firstLine, resultOf, preparations, questionText,
+        updateMap() {
+          const captions = new Map();
+          for (const item of development) {
+            item.caption = [item.owner.dataset.number, text(field(item.owner, 'status'))].filter(Boolean).join(' · ');
+            captions.set(item.id, item.caption);
+          }
+          for (const el of plot.querySelectorAll('[data-loop-task]')) el.textContent = captions.get(el.dataset.loopTask);
+          requestAnimationFrame(connect);
+        }
       });
     },
     show() {

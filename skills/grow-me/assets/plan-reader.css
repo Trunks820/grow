@@ -62,6 +62,10 @@
     padding: 3px 8px; white-space: nowrap; color: #52675b;
   }
   .desk .warm { background: #f9ebd4; color: #8a4c1f; }
+  .desk .loop-sync { color: var(--green); font-size: 12px; }
+  .desk .flag:is([data-loop-status="committed"],[data-loop-status="passed"],[data-loop-status="revised"]) { background: #dff1e5; color: #195d3c; }
+  .desk .flag:is([data-loop-status="developing"],[data-loop-status="reviewing"],[data-loop-status="verifying"],[data-loop-status="ready"]) { background: #e2edfa; color: #23568b; }
+  .desk .flag[data-loop-status="failed"] { background: #fbe5e3; color: #982e20; }
   .desk .split4 {
     display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(330px, 1fr);
     min-height: clamp(405px, 100vh - 326px, 610px);
@@ -115,6 +119,32 @@
   .desk .group-title::after { content: ""; height: 1px; flex: 1; background: var(--line); }
   .desk .checks .step { padding-top: 11px; padding-bottom: 11px; }
   .desk .helper { margin-top: 16px; color: var(--muted); font-size: 13px; }
+  @media (min-width: 901px) {
+    :is(#design-view,#plan-view) .split4 {
+      grid-template-columns: minmax(360px, 0.94fr) minmax(0, 1.06fr);
+    }
+  }
+  :is(#design-view,#plan-view) .rail4 { overflow-wrap: anywhere; scroll-padding-top: 12px; }
+  :is(#design-view,#plan-view) .rail4 .across { flex-wrap: nowrap; }
+  :is(#design-view,#plan-view) .rail4 .across h2 { min-width: 0; }
+  :is(#design-view,#plan-view) .rail4:focus:not(:focus-visible) { outline: none; }
+  .rail4 .decision-lead {
+    background: #edf4e9; padding: 13px 16px; border-left: 3px solid var(--green);
+    border-radius: 0 9px 9px 0; color: #1e503b; font-size: 16px; font-weight: 600;
+  }
+  .rail4 .reading-points { padding: 0 0 0 19px; margin: 6px 0; }
+  .rail4 .reading-points li { padding-left: 3px; margin: 7px 0; }
+  .rail4 .reading-points li::marker { color: var(--green); font-weight: bold; }
+  .rail4 .point-more { margin: 0; padding: 0; border: 0; }
+  .rail4 .point-more summary { font-weight: 500; color: var(--ink); }
+  .rail4 .reader-fold { border-top: 1px solid var(--line); padding: 10px 0 0; margin: 12px 0 0; }
+  .rail4 .reader-fold summary { padding: 2px 0; }
+  .rail4 details[open] > summary { margin-bottom: 9px; }
+  .rail4 p + p { margin-top: 8px; }
+  .rail4 .preflight { background: #f4f3ed; padding: 12px 14px; border-radius: 9px; border: 0; }
+  .rail4 .preflight p + p { border-top: 1px solid var(--line); padding-top: 8px; }
+  .rail4 .notice a + a { border-top: 1px solid #e9d9bb; }
+  .rail4 .notice a { padding-left: 0; }
 }
 @media screen and (max-height: 810px) and (min-width: 801px) {
   .layout.with-reader { padding-top: 10px; }

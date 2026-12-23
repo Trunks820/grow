@@ -22,7 +22,8 @@ function fixture(t) {
     t.after(()=>{ if (prior===undefined) delete process.env[key]; else process.env[key]=prior; });
   }
   assert.equal(os.homedir(),root);
-  t.after(() => fs.rmSync(root, {recursive:true, force:true, maxRetries:5}));
+  // The Windows launcher may still hold its working directory while the child exits.
+  t.after(() => fs.promises.rm(root, {recursive:true, force:true, maxRetries:10}));
   const script = path.join(bin, 'local.cjs');
   const trace = path.join(root, 'trace');
   const exe = path.join(bin, process.platform === 'win32' ? 'grok.cmd' : 'grok');
@@ -58,7 +59,10 @@ function fixture(t) {
       if (mode==='malformed') console.log('{"type":"tool_use"');
       if (mode==='error') console.log('Fatal error: secret-never-return');
       if (mode==='error-event') console.log(JSON.stringify({type:'error',message:'secret-never-return'}));
-      if (mode==='expired') {console.error('unknown session secret-never-return');process.exit(1);}
+      if (mode==='expired') {
+        console.log(JSON.stringify({type:'result',is_error:true,usage:{input_tokens:18,output_tokens:2}}));
+        console.error('unknown session secret-never-return');process.exit(1);
+      }
       const said = text => console.log(JSON.stringify({type:'assistant',message:{content:[{type:'text',text}]}}));
       if (mode==='code-failure') {
         said('Added retry when amap returns 429 rate limit');
@@ -201,6 +205,9 @@ test('native cancellation and an expired session produce different receipts with
   process.env.FAKE_MODE='expired';
   const expired=await run();
   assert.equal(expired.infra_error,'INFRA_RESUME');
+  assert.equal(expired.transport,'native');
+  assert.deepEqual(expired.usage,{input_tokens:18,output_tokens:2});
+  assert.equal(expired.final_md,null);
   assert.doesNotMatch(JSON.stringify(expired),/secret-never-return/);
   assert.deepEqual(calls(),['implement']);
 });

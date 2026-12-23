@@ -29,7 +29,9 @@ Every v2 initial/follow-up question has a nonblank `rationale` explaining the de
 - **原决定还没解决**。`unclear: true`（即使有暂选）、原话确实表示拿不准，或补充条件与所选项实质冲突时，先解释具体差异，再只问影响选择的那一点。例如「选 A，前提是能撤回」应先核实 A 能否撤回；能就保留，不能才问用户如何取舍。用户明确改口且新意图已清楚时，按已有修改和复核流程处理，不代改答案。
 - **出现独立的新取舍**。用普通新题，只在确有依赖时用 `depends_on`，不用 `rephrases` 替换原决定。
 
-`rephrases` 只用于澄清同一决定。服务允许关联的旧题限于 `unclear: true` 或写了补充文字的非待定选择题。符合条件不代表必须换问。换问时给新题新 ID，填 `rephrases: "<旧题 id>"` 并在 `depends_on` 中列出旧题，可沿用原章节。保留已明确的范围，用更具体的场景换问，别重放整套选项。其他题型确需澄清时按普通新题规则处理。原话保留与定案替代按下文「Document handoff」执行。
+`rephrases` 只用于澄清原题未解决的取舍。旧题须为 `unclear: true` 或写了补充文字的非待定选择题。换问时保留已明确的范围，用更具体的场景解释差异。拆开澄清原题时，各题用新 ID，分别填 `rephrases: "<旧题 id>"` 并在 `depends_on` 中列出旧题，可沿用原章节。其他题型确需澄清时按普通新题处理。
+
+“没看懂”的多选题在 `recent_answers` 或 `earlier_decisions` 中保留 `unclear_options`（原选项，非答案）。任一换问提交即可让旧题变为 `replaced`。收尾前沿 `rephrases` 核对原题涉及的业务结果，只补问仍会改变范围或验收的缺口，别逐个选项重问。用户要求先出方案时，未覆盖的取舍保留为未决。
 
 出题时给每个选项配一句用户选中后麻薯说的话，写在选项的 `reply`。文本题和多选题可以在题目上写一句通用的 `reply`。像朋友接话，25 字左右（1–40 字），别复述选项，别写成用户已经作出的承诺。字段可省略，已有文件可以直接用。`reply` 不计入 `source_digest`。
 
@@ -58,7 +60,7 @@ Changing A's answer marks every transitive downstream node `needs_review`, inclu
 
 All POST table payloads below also require `expected_session_id`. JSON request bodies use `Content-Type: application/json`. The UI uses the exact printed `http://127.0.0.1:<port>` origin. The service accepts no foreign browser origin and exposes no CORS policy.
 
-Any unresolved `needs_review`, including an old node outside the requested round, holds `/wait` pending and blocks `/round`. After receiving an answer batch, reread `/context` and check `/state` for `answer.deferred` and `answer.unclear`, including earlier rounds. `selected_options` on either lists tentative selections. Rephrase unanswered unclear decisions in the next round. Continue past deferred questions.
+Any unresolved `needs_review`, including an old node outside the requested round, holds `/wait` pending and blocks `/round`. Use the current check receipt's `context`, or GET `/context` if absent. Match `source.session_id` and `source.revision` to the verified receipt. Check `decision` across all rounds. Selections on deferred or unclear answers are tentative. Clarify unresolved unclear decisions and continue past deferred ones.
 
 Discover user events with `scripts/check.mjs` as described in [runtime](runtime.md), not with `/wait` or a curl GET. For an opted-in gap check, follow [gap check](gap-check.md). The page's own endpoints, gap-check service states, timing, leases and recovery internals are in the [service reference](service-reference.md); read it only when diagnosing the service.
 

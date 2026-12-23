@@ -1,4 +1,5 @@
 import { isMain } from './entry.mjs';
+import { bindReader, readerAssets } from './loop-progress.mjs';
 import { readFileSync, writeFileSync, readdirSync, renameSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { isConfirmed, isDeferred } from '../assets/answers.mjs';
@@ -172,12 +173,9 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const generatedAt = started.toISOString();
   const local = localStamp(started);
   // Embed the reading aids only once, in the portable final HTML.
-  const readerAssets = extension => preview ? '' : ['plan-map', 'plan-reader']
-    .map(name => readFileSync(new URL(`../assets/${name}.${extension}`, import.meta.url), 'utf8'))
-    .join('\n');
   const values = {
-    MAPCSS: readerAssets('css'),
-    MAPJS: readerAssets('js'),
+    MAPCSS: preview ? '' : readerAssets('css'),
+    MAPJS: preview ? '' : readerAssets('js'),
     TITLE: escape(design?.title ?? tree?.topic ?? '需求梳理记录'),
     REVISION: 'source-' + status.source.revision,
     UPDATED: escape(design?.updated ?? local.day),
@@ -188,6 +186,7 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
     POSITION: escape(design?.position ?? (preview ? '文档生成中，尚未完成最终校验。' : '全文已组装，验收状态以正文为准。')),
     NEXT: escape(design?.next ?? (preview ? '可从树上的成熟果子打开已完成主题。' : '阅读方案、开发清单与验收标准。')),
     PENDINGTITLE: pendingTitle,
+    PENDINGHIDDEN: pendingCount || decisions.trim() ? '' : ' hidden',
     PENDINGSUMMARY: pendingCount ? '<a href="#decisions">查看待定事项</a>' : '目前没有列出的待定事项。',
     PREVIEWNOTE: preview ? '<p class="small">章节预览。全文校验通过后可以生成任务包。</p>' : '',
     DECISIONS: decisions || '<p>目前没有列出的待定事项。</p>',
@@ -318,6 +317,7 @@ async function main() {
     } else {
       const handoff = validateHandoff(existing ? file : temp, tree, status.job_id);
       const { manifest } = handoff;
+      if (!existing) writeFileSync(temp, bindReader(result.html, manifest), 'utf8');
       if (online) current = await checkCurrent();
       if (current?.reviewer_preference) manifest.reviewer_preference = current.reviewer_preference;
       acceptanceWarnings = handoff.warnings;
