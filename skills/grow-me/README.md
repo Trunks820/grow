@@ -4,7 +4,7 @@
 
 把逐轮澄清搬到本机网页：小精灵「圆麻薯」停在一颗芽旁边问你一个问题，你答完，芽开成花，它接一句话；一轮答完，它提着篮子把答案送给 AI；追问沿着依赖长出新枝。保存后，每个话题结成一颗果子，点开就是方案里对应的一章。
 
-**v0.10.1-preview.6 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
+**v0.10.1 · MIT 开源。** 使用 v2 访谈协议，v0.2 答了一半的访谈可以直接接着答。旧 v1 访谈只读，继续答题请用 [V1 试用版](https://github.com/Trunks820/grow-me/releases/tag/v0.1.0-alpha.1)。
 
 [下载独立版 ZIP](https://github.com/Trunks820/grow-me/archive/refs/heads/main.zip) · [新版发布记录](https://github.com/Trunks820/grow/releases) · [旧版存档](https://github.com/Trunks820/grow-me/releases)
 
@@ -20,7 +20,7 @@
 
 验收按业务场景阅读。打开一条就能看准备条件、操作、预期和证据，技术取证说明可展开。交接时共用的准备说明会自动带入对应验收。跨轮改选保留原话，明确标为被替换的决定不再交给开发。未关联的回答会提示核对，不再塞进第一个包。
 
-用 Grow Loop 0.9.0-preview.5 或更新版本接手后，继续打开原方案，开发清单和验收标准会显示 Loop 最近同步的进度。页面打开时会自动更新，切回标签页也会刷新。双击本地 HTML 时，旁边需要有 Loop 生成的 `task.loop.html`。单独下载或复制的页面只显示冻结方案。Loop 0.9.0-preview.6 起会在报告中单列新方案标注的业务联验。
+用 Grow Loop 0.9.0 或更新版本接手后，继续打开原方案，开发清单和验收标准会显示 Loop 最近同步的进度。页面打开时会自动更新，切回标签页也会刷新。双击本地 HTML 时，旁边需要有 Loop 生成的 `task.loop.html`。单独下载或复制的页面只显示冻结方案。Loop 报告会单列新方案标注的业务联验。
 
 早期版本的独立 HTML 可运行 `node "<grow-me>/scripts/loop-progress.mjs" "<原目录>/task.html"`，在原目录生成 `task.live.html` 阅读副本，原文件不变。若 Loop 已经开工，在对应工作区运行 `grow-loop progress --handoff "<原目录>/task.manifest.json"` 补发进度。已提交仅代表开发交付，标有「待人验」的项目仍需人工验收。
 
