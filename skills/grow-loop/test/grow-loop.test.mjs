@@ -129,7 +129,9 @@ test('documented grow-loop commands and options exist on the CLI', () => {
 });
 
 function makeTempDir(prefix = 'grow-loop-test-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  // Windows runners may expose TEMP as an 8.3 alias. Use the real fixture path
+  // so the log-retention checks can still reject redirected workspaces.
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 function runCli(args, cwd) {
