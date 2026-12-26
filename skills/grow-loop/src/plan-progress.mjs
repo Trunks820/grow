@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { packAcceptance } from './acceptance.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { humanCheck, packAcceptance } from './acceptance.mjs';
+import { packNeeds } from './handoff.mjs';
 
 // Only bind a local handoff explicitly supplied to the CLI. Never take an output
 // path from the contents of an imported plan.
@@ -43,21 +45,30 @@ function workStatus(pack, aborted) {
 }
 
 export function checksFor(original, def, pack) {
-  const current = new Map((pack?.committed_acceptance ?? packAcceptance(def)).map(c => [c.id, c]));
+  const live = new Map(packAcceptance(def).map(c => [c.id, c]));
+  const current = pack?.committed_acceptance ? new Map(pack.committed_acceptance.map(c => [c.id, c])) : live;
   const results = new Map((pack?.last_review?.acceptance ?? []).map(c => [c.id, c.result]));
   const missing = new Set(pack?.evidence_pending?.map(c => c.id));
   const changed = pack?.passed_by?.changed_after_review?.length || pack?.review_changed_questions ||
     (pack?.last_review && (pack.status === 'VERIFY' || pack.last_verify?.at > pack.last_review.at));
   return packAcceptance(original).map(c => {
+    const active = live.get(c.id);
+    if (active?.checker === 'human' && pack) {
+      const { result } = humanCheck(pack, active);
+      if (!isDeepStrictEqual(c, active)) {
+        if (result === 'passed') return [c.id, 'revised'];
+        if (result === 'human') return [c.id, 'stale'];
+      }
+      return [c.id, result];
+    }
     const next = current.get(c.id);
-    if (!next || !pack) return [c.id, 'stale'];
-    if (next.checker === 'human' || c.checker === 'human') return [c.id, 'human'];
+    if (!next || !pack || next.checker === 'human' || (c.checker === 'human' && !active)) return [c.id, 'stale'];
     if (missing.has(c.id)) return [c.id, 'evidence'];
     if (changed) return [c.id, 'stale'];
     const result = results.get(c.id);
     if (result === 'pass') {
       if (pack.status === 'IMPLEMENT' || pack.inflight_run?.stage === 'implement') return [c.id, 'stale'];
-      return [c.id, c.text === next.text && c.final === next.final && JSON.stringify(c.evidence) === JSON.stringify(next.evidence) ? 'passed' : 'revised'];
+      return [c.id, isDeepStrictEqual(c, next) ? 'passed' : 'revised'];
     }
     if (result === 'fail') return [c.id, 'failed'];
     if (result === 'no_evidence') return [c.id, pack.evidence_note ? 'stale' : 'evidence'];
@@ -67,14 +78,18 @@ export function checksFor(original, def, pack) {
 
 // One criterion may belong to several packages. Never let the last pass hide
 // untested work, a human check or a failure in another package.
-const priority = ['passed', 'revised', 'unverified', 'stale', 'human', 'evidence', 'failed'];
+const priority = ['passed', 'revised', 'unverified', 'human', 'stale', 'evidence', 'blocked', 'failed'];
 export function progressSnapshot(state, manifest, source) {
   const defs = new Map(manifest.packs.map(p => [p.id, p]));
   const work = [], checks = new Map();
   for (const original of source.packs) {
     const def = defs.get(original.id);
     const pack = def?.handoff?.source === source.upstream_source ? state.packs[original.id] : null;
-    work.push([original.id, workStatus(pack, state.loop_status === 'ABORTED')]);
+    const status = workStatus(pack, state.loop_status === 'ABORTED');
+    const row = [original.id, status];
+    // Older readers consume just the first two fields.
+    if (status === 'planned' && packNeeds(def, state.repo_dir).length) row.push('needs_fill');
+    work.push(row);
     for (const [id, result] of checksFor(original, def, pack)) {
       if (priority.indexOf(result) > priority.indexOf(checks.get(id))) checks.set(id, result);
     }

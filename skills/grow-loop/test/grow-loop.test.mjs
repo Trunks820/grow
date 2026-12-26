@@ -698,7 +698,7 @@ test('init --handoff preserves plan order and gates preflight until required fie
     const implementation = cli('resume', '--decision', 'Approve replacing the fixture', '--action', 'approve').next;
     assert.equal(implementation.action, 'IMPLEMENT');
     assert.equal(implementation.tier, 'tier2');
-    assert.ok(implementation.warnings.some((warning) => warning.includes('避坑提示')));
+    assert.deepEqual(implementation.warnings, []);
     partial.packs[0].external_effects.push('Send the receipt');
     writeJsonAtomic(paths.manifestPath, partial);
     cli('manifest-ack', '--reason', 'Add receipt');
@@ -1699,8 +1699,7 @@ test('running Codex dispatch keeps its task and route while final markdown produ
     }
     const run = JSON.parse((await running).stdout);
     assert.equal(run.transition.outcome, 'ready_for_verify');
-    assert.equal(run.warnings.length, 4);
-    assert.ok(run.warnings.includes('执行者的完成说明缺：原因、怎么解决的、怎么验证的。'));
+    assert.deepEqual(run.warnings, ['执行者的完成说明缺：原因、怎么解决的、怎么验证的。']);
     const task = fs.readFileSync(path.join(run.run_dir, 'task.md'), 'utf8');
     assert.match(task, /REPAIR \(tier1 attempt 1\)/);
     assert.match(task, /`## 超范围没改`.*`- 位置：说明`/);
@@ -4124,7 +4123,7 @@ test('review report validation, routing and task briefs share configured blockin
   }
 });
 
-test('dispatch previews warn about incomplete briefs, scan references and create the external artifact directory', () => {
+test('dispatch previews omit empty brief sections, scan read-only references and create the external artifact directory', () => {
   const root = makeTempDir('grow-loop-brief-');
   const repoDir = path.join(root, 'repo');
   const stateDir = path.join(root, 'state');
@@ -4138,13 +4137,14 @@ test('dispatch previews warn about incomplete briefs, scan references and create
     cli('init', '--manifest', manifestPath);
     const next = cli('next');
     assert.equal(next.action, 'IMPLEMENT');
-    assert.equal(next.warnings.length, 3);
+    assert.deepEqual(next.warnings, []);
 
     const initial = cli('dispatch', '--dry-run');
     const task = fs.readFileSync(path.join(initial.run_dir, 'task.md'), 'utf8');
     assert.deepEqual(initial.warnings, next.warnings);
-    const headings = ['避坑提示', '要一起改的文件', '要保住的旧行为', '已经定了的', '可能要一起改的文件', '转来的发现', '产物放哪'];
-    assert.deepEqual([...task.matchAll(/^## (.+)$/gm)].map((match) => match[1]).filter((heading) => headings.includes(heading)), headings);
+    const headings = ['避坑提示', '要一起改的文件', '要保住的旧行为', '已经定了的', '范围外相关引用（只读参考）', '转来的发现', '产物放哪'];
+    assert.deepEqual([...task.matchAll(/^## (.+)$/gm)].map((match) => match[1]).filter((heading) => headings.includes(heading)), ['范围外相关引用（只读参考）', '产物放哪']);
+    assert.doesNotMatch(task, /未填写|可能要一起改|暂无/);
     assert.match(task, /没扫（当前目录不是 Git 仓库）/);
     const artifactsDir = path.join(paths.artifactsDir, 'W3');
     assert.ok(fs.statSync(artifactsDir).isDirectory());
@@ -4176,12 +4176,16 @@ test('dispatch previews warn about incomplete briefs, scan references and create
     fs.rmdirSync(artifactsDir);
     const second = cli('dispatch', '--dry-run');
     assert.equal(second.run_dir, initial.run_dir);
-    assert.deepEqual(second.warnings, ['第 1 条避坑提示未点名代码：跟现有规则一致']);
+    assert.deepEqual(second.warnings, []);
     assert.deepEqual(cli('next').warnings, second.warnings);
     assert.ok(fs.statSync(artifactsDir).isDirectory());
     const updated = fs.readFileSync(path.join(second.run_dir, 'task.md'), 'utf8');
-    const candidates = updated.split('## 可能要一起改的文件')[1].split('## 转来的发现')[0];
-    assert.match(candidates, /可能要一起改，请确认/);
+    assert.deepEqual([...updated.matchAll(/^## (.+)$/gm)].map((match) => match[1]).filter((heading) => headings.includes(heading)), [
+      '避坑提示', '要一起改的文件', '要保住的旧行为', '范围外相关引用（只读参考）', '产物放哪'
+    ]);
+    const candidates = updated.split('## 范围外相关引用（只读参考）')[1].split('## 产物放哪')[0];
+    assert.match(candidates, /不在本包授权修改范围内，仅供只读核对调用与影响/);
+    assert.doesNotMatch(candidates, /可能要一起改/);
     assert.match(candidates, /uses-file\.md.*命中 `b\.py`/);
     assert.match(candidates, /uses-module\.txt.*命中 `src\.a\.b`/);
     assert.match(candidates, /uses-function\.js.*命中 `renderWidget`/);
@@ -4261,12 +4265,10 @@ test('dispatch warns about scope directories and unscoped tests named by package
     const initial = cli('next');
     assert.equal(initial.action, 'IMPLEMENT');
 
-    const oldWarnings = ['「要保住的旧行为」未填写。', '第 1 条避坑提示未点名代码：跟现有规则一致'];
     const directoryWarning = (file) => `范围里的「${file}」是目录，请列出具体文件。`;
     const testWarning = (file) => `验证命令点名的「${file}」不在本包范围，执行者改不了它；要改请用 pack scope 扩范围。`;
     const preview = cli('dispatch', '--dry-run');
     assert.deepEqual(preview.warnings, [
-      ...oldWarnings,
       ...['tests/', 'fixtures\\existing', 'later\\'].map(directoryWarning),
       ...[
         'test_core.py', 'tests/cases.py', 'tests/test with spaces.py', 'lib/[REDACTED:INTERNAL].test.mjs',
@@ -4275,7 +4277,6 @@ test('dispatch warns about scope directories and unscoped tests named by package
     ]);
     assert.deepEqual(initial.warnings, preview.warnings);
     assert.deepEqual(cli('dispatch', '--dry-run', '--pack', 'GLOB').warnings, [
-      ...oldWarnings,
       directoryWarning('later\\'),
       ...[
         'test_core.py', 'lib/[REDACTED:INTERNAL].test.mjs', 'lib/sample.spec.ts',
@@ -4283,7 +4284,7 @@ test('dispatch warns about scope directories and unscoped tests named by package
       ].map(testWarning)
     ]);
     assert.deepEqual(taskBriefWarnings({ co_change_files: ['fixtures\\existing', 'later\\'] }, {}), [
-      '「避坑提示」未填写。', '「要保住的旧行为」未填写。', directoryWarning('later\\')
+      directoryWarning('later\\')
     ]);
     const live = cli('dispatch');
     assert.equal(live.result.status, 'host_action_required');
@@ -4323,7 +4324,13 @@ test('reference scan finds extensionless imports after pitfall names and skips g
     write('pages/border.css', '.cell { border: 0; }');
     write('generated/skipped.ts', 'planRoute(start);');
     write('generated/nested/skipped.ts', 'planRoute(start);');
-    const scan = () => scanReferences(repoDir, path.join(repoDir, '.loop'), { scope_files, co_change_files, pitfalls });
+    for (const artifact of [
+      '.grow-me/session/plan.html', 'docs/.grow-me/old/plan.html',
+      '.loop/runs/W1/task.md', 'legacy/.loop/state.json',
+      'loop-lessons/P001-route.md', 'docs/task.manifest.json', 'docs/task.loop.html',
+      '.custom-state/manifest.json'
+    ]) write(artifact, 'orderService.ts planRoute(start);');
+    const scan = () => scanReferences(repoDir, path.join(repoDir, '.custom-state'), { scope_files, co_change_files, pitfalls });
     assert.deepEqual(Object.fromEntries(scan().matches), {
       'pages/extensionless.ts': 'orderService',
       'pages/esm.ts': 'orderService',
@@ -6635,24 +6642,46 @@ test('a review report must give a result for each criterion the reviewer checks'
 test('missing evidence blocks closure and asks the coordinator for evidence without a repair', () => {
   const { repoDir, ctx } = setupCtx([ACCEPTANCE_PACK]);
   const cli = (...args) => runCli(args, repoDir);
-  const report = path.join(repoDir, 'review.md');
+  const report = path.join(ctx.stateDir, 'review.md');
+  const note = path.join(ctx.stateDir, 'note.md');
   try {
-    cli('next');
+    fixtureGit(repoDir, 'init');
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.loop/\n');
+    fixtureCommit(repoDir, 'init', '.gitignore');
+    assert.deepEqual(cli('next').acceptance.map(c => c.id), ['AC1', 'AC2']);
     cli('record', 'implement', '--passed');
     cli('record', 'verify', '--passed', '--allow-self-report');
-    fs.writeFileSync(report, reviewMarkdown('pass', [], acceptanceResults(['pass', 'no_evidence'])));
+    fs.writeFileSync(report, reviewMarkdown('pass', [], acceptanceResults(['no_evidence', 'no_evidence'])));
     assert.equal(cli('record', 'review', '--report', report, '--reviewer', 'reviewer-cli').outcome, 'evidence_incomplete');
     const pack = readJsonSafe(ctx.paths.statePath).packs.W;
     assert.equal(pack.tier1_repairs, 0);
-    assert.deepEqual(pack.last_review.acceptance, acceptanceResults(['pass', 'no_evidence']));
+    assert.deepEqual(pack.last_review.acceptance, acceptanceResults(['no_evidence', 'no_evidence']));
+    fs.writeFileSync(note, 'AC1：npm test 输出 ok，见日志\nAC2：待补证 缺样本');
+    const partial = cli('record', 'evidence', '--note-file', note);
+    assert.deepEqual([partial.recorded, partial.missing], [['AC1'], ['AC2']]);
+    fs.writeFileSync(note, 'AC2：待补证 缺样本');
+    assert.equal(cli('record', 'evidence', '--note-file', note).outcome, 'evidence_incomplete');
     const pending = cli('next');
     assert.deepEqual([pending.action, pending.missing], ['EVIDENCE_INCOMPLETE', ['AC2']]);
+    assert.deepEqual(pending.recorded, ['AC1']);
+    assert.match(pending.details[0].text, /报名成功/);
+    assert.equal(pending.details[0].note, '待补证 缺样本');
+    assert.equal(cli('dispatch', '--stage', 'review', '--dry-run').action, pending.action);
+    assert.match(runCliFailure(['record', 'verify', '--passed', '--allow-self-report'], repoDir).stderr, /待补证/);
+    assert.equal(cli('record', 'verify', '--failed', '--summary', '实测报名失败').outcome, 'repair_tier1');
+    assert.equal(cli('next').verification_failure, '实测报名失败');
+    const brief = fs.readFileSync(path.join(cli('dispatch', '--dry-run').run_dir, 'task.md'), 'utf8');
+    assert.match(brief, /AC2 的证据/);
+    assert.match(brief, /实测报名失败/);
+    fs.writeFileSync(note, '## 原因\n漏回执\n## 怎么解决的\n修复\n## 怎么验证的\nAC1：测试日志 ok\nAC2：重新报名成功，见截图');
+    cli('record', 'implement', '--passed', '--note-file', note);
+    assert.equal(cli('record', 'verify', '--passed', '--allow-self-report').outcome, 'ready_for_review');
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
 
-test('the evidence pack has an acceptance table with the executor evidence, the review result and an empty confirm column', () => {
+test('the evidence pack separates executor evidence, review results and recorded human acceptance', () => {
   const { repoDir, ctx } = setupCtx([ACCEPTANCE_PACK]);
   const cli = (...args) => runCli(args, repoDir);
   const report = path.join(repoDir, 'review.md');
@@ -6670,7 +6699,14 @@ test('the evidence pack has an acceptance table with the executor evidence, the 
     const section = evidence.slice(evidence.indexOf('### 8. 验收对照表'));
     assert.match(section, /\| AC1 · 运行 npm test，最后一行是 ok \| 执行者交、审查员核对 \| 跑了 npm test，最后一行 ok 12 \| 通过：AC1 的证据 \| {2}\|/);
     assert.match(section, /\| AC2 · 报名页显示「报名成功」 \| 执行者交、审查员核对 \| 截图在 shots\/ok\.png \| 通过：AC2 的证据 \| {2}\|/);
-    assert.match(section, /\| AC3 · 回执读起来像人写的 \| 你 \| 人验 \| 人验 \| {2}\|/);
+    assert.match(section, /\| AC3 · 回执读起来像人写的 \| 你 \| 人验 \| 人验 \| 待人验 \|/);
+    const accept = ['record', 'accept', '--pack', 'W', '--check', 'AC3', '--passed', '--human', '合成回执已核实'];
+    const receipt = cli(...accept);
+    assert.equal(cli(...accept).unchanged, true);
+    cli('evidence');
+    const confirmed = fs.readFileSync(ctx.paths.evidenceMdPath, 'utf8');
+    assert.ok(confirmed.includes('| 人验 | 通过 · ' + receipt.at + ' |'));
+    assert.doesNotMatch(confirmed, /合成回执已核实/);
     const changed = readJsonSafe(ctx.paths.manifestPath);
     changed.packs[0].acceptance_criteria[0] = 'AC1 · 并发报名只扣一次名额';
     writeJsonAtomic(ctx.paths.manifestPath, changed);
@@ -7119,24 +7155,28 @@ test('withdrawal handles paths with spaces and files that were present but untra
 });
 
 test('a same-size edit that keeps the old file time is still what the reviewer saw', () => {
-  const { repoDir, ctx } = setupCtx([{ id: 'W', scope_files: ['app.txt'] }]);
+  const { repoDir, ctx } = setupCtx([{ id: 'W', scope_files: ['app.txt', 'old.txt'] }]);
   const cli = (...args) => runCli(args, repoDir);
   try {
     fixtureGit(repoDir, 'init');
     const file = path.join(repoDir, 'app.txt');
     fs.writeFileSync(file, 'v1\n');
-    fixtureCommit(repoDir, 'init', 'app.txt');
+    fs.writeFileSync(path.join(repoDir, 'old.txt'), 'old\n');
+    fixtureCommit(repoDir, 'init', 'app.txt', 'old.txt');
     const { atime, mtime } = fs.statSync(file);
     cli('next');
+    fs.unlinkSync(path.join(repoDir, 'old.txt'));
     // Same length and the same file time: Git's stat check alone would call it unchanged.
     fs.writeFileSync(file, 'v2\n');
     fs.utimesSync(file, atime, mtime);
     cli('record', 'implement', '--passed');
     cli('record', 'verify', '--passed', '--allow-self-report');
     cli(...reviewArgs('pass'));
+    assert.ok(readJsonSafe(ctx.paths.statePath).packs.W.reviewed_tree);
+    assert.equal(fixtureGit(repoDir, 'diff', '--cached', '--name-only'), '');
     // Only after review, make the fixture's real index see v2 even if Git trusts the cached stat.
     fixtureGit(repoDir, 'add', '--renormalize', '--', 'app.txt');
-    fixtureCommit(repoDir, 'W', 'app.txt');
+    fixtureCommit(repoDir, 'W', 'app.txt', 'old.txt');
     cli('record', 'commit', '--from-git');
     assert.equal(readJsonSafe(ctx.paths.statePath).packs.W.passed_by.changed_after_review, undefined);
   } finally {

@@ -9,7 +9,7 @@ import { buildRedactor } from './redact.mjs';
 import { getBudgets, getRepairRounds, getTierReviews, isClosureReview, priorReviewItems, tierKey, tierReviewLimit } from './router.mjs';
 import { getVerificationPlan } from './verify.mjs';
 import { evidenceLabel, findVerifyGuide, packAcceptance } from './acceptance.mjs';
-import { namesCode, scanReferences } from './ref-scan.mjs';
+import { scanReferences } from './ref-scan.mjs';
 import { hasGlob, isScopeDirectory, repoRelativePath, scopeMatcher } from './scope-paths.mjs';
 
 export { isScopeDirectory };
@@ -23,7 +23,7 @@ const briefFields = {
 const emptyReport = /^(?:无|没有|暂无)[。.!！]?$/;
 export const completionSections = { reason: '原因', solution: '怎么解决的', verification: '怎么验证的' };
 // Bump when the brief format changes, so a brief prepared by an older version is rebuilt.
-export const TASK_BRIEF_FORMAT = 10;
+export const TASK_BRIEF_FORMAT = 11;
 
 export function taskFingerprint(ctx, pack, packDef, stage, instanceId) {
   const { paths } = ctx;
@@ -40,6 +40,7 @@ export function taskFingerprint(ctx, pack, packDef, stage, instanceId) {
     active_instance: pack.active_instance,
     last_verify: pack.last_verify,
     findings: pack.pending_blocking_findings,
+    evidence_pending: pack.evidence_pending,
     decisions: pack.decisions,
     continue_pending: stage === 'implement' ? pack.continue_pending : undefined,
     gates: pack.resolved_gates,
@@ -106,14 +107,6 @@ function verificationTestFiles(packDef, repoDir) {
 
 export function taskBriefWarnings(packDef, config, repoDir) {
   const warnings = [];
-  for (const [field, heading] of Object.entries(briefFields)) {
-    if (!textItems(packDef[field]).length) warnings.push(`「${heading}」未填写。`);
-  }
-  for (const [index, hint] of (Array.isArray(packDef.pitfalls) ? packDef.pitfalls : []).entries()) {
-    if (typeof hint === 'string' && hint.trim() && !namesCode(hint)) {
-      warnings.push(`第 ${index + 1} 条避坑提示未点名代码：${hint}`);
-    }
-  }
   const scope = new Set([...textItems(packDef.scope_files), ...textItems(packDef.co_change_files)].map((file) => file.trim()));
   for (const file of scope) {
     if (isScopeDirectory(file, repoDir)) warnings.push(`范围里的「${file}」是目录，请列出具体文件。`);
@@ -263,10 +256,11 @@ export function parseBlockedParts(reason) {
 }
 
 function addBriefField(lines, packDef, field, guidance) {
+  const items = textItems(packDef[field]);
+  if (!items.length) return;
   lines.push(`## ${briefFields[field]}`);
   if (guidance) lines.push(guidance, '');
-  const items = textItems(packDef[field]);
-  lines.push(...(items.length ? items.map((item) => `- ${item}`) : ['未填写。']), '');
+  lines.push(...items.map((item) => `- ${item}`), '');
 }
 
 function addVerbatim(lines, decision) {
@@ -280,7 +274,6 @@ function addVerbatim(lines, decision) {
 }
 
 function addDecisions(lines, packDef, pack, continuation) {
-  lines.push('## 已经定了的', '与本任务书其他描述冲突时，以这里的原话为准。', '');
   const approvals = Object.entries(pack.resolved_gates || {})
     .filter(([reason, approval]) => reason !== 'EXTERNAL_EFFECT' || approval.questions?.length)
     .map(([gate_reason, approval]) => ({
@@ -293,11 +286,14 @@ function addDecisions(lines, packDef, pack, continuation) {
   });
   const questions = new Set([...textItems(packDef.open_questions), ...gateDecisions.flatMap((entry) =>
     entry.gate_reason === 'EXTERNAL_EFFECT' ? [] : textItems(entry.questions))]);
+  const decisions = Array.isArray(packDef.decisions) ? packDef.decisions.filter(Boolean) : [];
+  if (!questions.size && !decisions.length && !gateDecisions.length) return;
+
+  lines.push('## 已经定了的', '与本任务书其他描述冲突时，以这里的原话为准。', '');
   if (questions.size) {
     lines.push('本包提出的问题', ...[...questions].map((question) => `- ${question}`), '');
   }
 
-  const decisions = Array.isArray(packDef.decisions) ? packDef.decisions.filter(Boolean) : [];
   for (const { question, decision, at } of decisions) {
     lines.push(`- 方案问题：${question || '未记录'}（时间：${at || '未记录'}）`, '');
     addVerbatim(lines, decision);
@@ -311,7 +307,6 @@ function addDecisions(lines, packDef, pack, continuation) {
     if (gate_reason === 'EXTERNAL_EFFECT' && questions?.length) lines.push('仅限这些操作：' + questions.join('、'), '');
     addVerbatim(lines, decision);
   }
-  if (!decisions.length && !gateDecisions.length) lines.push(answered.size || continuation ? '见上方的用户决定。' : '暂无决定记录。', '');
 }
 
 function addCompletionCheck(lines, pack) {
@@ -353,7 +348,6 @@ function addRiskChecks(lines, packDef) {
   if (packDef.acceptance_details?.some(c => c.final === true))
     lines.push('业务联验 ' + packDef.acceptance_details.filter(c => c.final === true).map(c => c.id).join('、') +
       '：串起实际入口、角色切换和最终结果。复用同版本、同环境、同条件下可追溯的证据，只补缺口。不要把中间状态当成完成，不重放写操作。', '');
-  lines.push('涉及权限、状态或并发时，核对最可能假通过的反例和应保持不变的结果。涉及查询或批处理时，按实际数据规模、频率和索引核对扫描、往返和资源开销。只在授权范围内核实执行计划，缺证据要说明。', '');
 }
 
 function addReviewAcceptance(lines, packDef, repoDir) {
@@ -460,6 +454,7 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     lines.push(toolCheck);
     lines.push('- 你只负责独立只读审查，不接续开发会话。核对环境、版本、实际结果和证据位置，已有充分证据不重跑，缺证只做获准且无副作用的检查。');
     lines.push('- 以本次任务书、当前改动和本轮证据为准。续用会话时重新核对差异，不沿用旧结论。优先查阅可复核的日志，证据不足时独立复验或报没证据。');
+    lines.push('- 按验收标准、业务结果、已定决定、要保住的旧行为及已确认接口/锁序等硬契约判断；不因内部写法偏离任务书或方案建议而返工。');
     lines.push(blocking
       ? `- **Blocking Severities**: ${blocking} findings block package closure.`
       : '- **Blocking Severities**: None configured.');
@@ -475,6 +470,10 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     if (packDef.upstream_ref) lines.push(`- Upstream reference: ${packDef.upstream_ref}`);
     if (Array.isArray(packDef.scope_files) && packDef.scope_files.length) {
       lines.push(`- Authorized scope: ${packDef.scope_files.map((f) => `\`${f}\``).join(', ')}`);
+    }
+    const coChange = textItems(packDef.co_change_files);
+    if (coChange.length) {
+      lines.push(`- Authorized co-change files: ${coChange.map((f) => `\`${f}\``).join(', ')}`);
     }
     lines.push('');
     addCoreIdeas(lines, ctx, 'review');
@@ -545,7 +544,9 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
       lines.push(...(files.length ? files : ['无。']), '');
     }
     lines.push('## Hard Constraints');
-    lines.push('- Work strictly within the authorized repository and package scope below.');
+    lines.push('- Edit strictly within the authorized repository and package scope below. You may read out-of-scope callers, shared data, and related entries to trace impact; if an out-of-scope edit is genuinely needed, do not modify it and report via 「超范围没改」 or 「没做完」.');
+    lines.push('- 在授权范围内自主选择实现并纠正不符现状的技术假设；业务决定、验收标准、要保住的旧行为、已确认接口/锁序及外部副作用禁区不可擅改。');
+    lines.push('- 沿实际影响核查新旧入口、共用数据和状态（含直接调用以外的相关路径），以实际结果验证。');
     lines.push(toolCheck);
     lines.push('- 续用会话时先核对本次范围、决定和当前文件，再处理未解决的问题。旧会话中的授权和验证结果不能沿用。');
     lines.push('- 你负责实现和本会话能安全完成的逐项实测。先核对目标环境与生效版本，按授权使用实际可用的接口、页面或数据核对能力。测试环境不意味着部署。引用可复核的已有结果，勿重放写操作。');
@@ -576,7 +577,7 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     const acceptance = packAcceptance(packDef);
     if (acceptance.length) {
       lines.push('- **Acceptance Criteria**（每条都要交证据，人验的除外）:');
-      lines.push('  - 未指定部署目标时，先核实能否用本地服务连接获准的测试依赖。记录实际环境、操作和脱敏结果。验收步骤不授予迁移、写库或其他外部操作权限。');
+      lines.push('  - 开工先核对样本、环境和权限。未指定部署目标时，先核实能否用本地服务连接获准的测试依赖。按原文在同一场景实测组合条件，保留脱敏记录；要求历史样本时不能用合成数据替代。验收步骤不授予迁移、写库或其他外部操作权限，不重放写操作。');
       for (const { id, text, evidence, checker } of acceptance) {
         lines.push(`  - ${id} · ${text}（${checker === 'human' ? '人验，你不用交证据' : `要交的证据：${evidenceLabel(evidence)}`}）`);
       }
@@ -586,34 +587,42 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
     lines.push('');
 
     lines.push('涉及缺陷修复时，先根据复现结果、日志或代码路径定位根因，区分事实与推测。只修相关原因，不得靠吞异常、放宽断言或改变验收预期过关。修后按原失败条件复验，并核对相关正常路径和应保留的旧行为。无法复现或复验时，在「怎么验证的」中说明依据、限制和剩余风险。', '');
-    for (const field of Object.keys(briefFields)) addBriefField(lines, packDef, field);
+    addBriefField(lines, packDef, 'pitfalls');
+    addBriefField(lines, packDef, 'co_change_files', '以下文件已计入本包授权修改范围，请与 `scope_files` 一并按需修改。');
+    addBriefField(lines, packDef, 'preserve_behaviors');
     addDecisions(lines, packDef, pack, continuation);
 
-    lines.push('## 可能要一起改的文件', '', '### 可能要一起改，请确认', '授权范围以本包清单为准。');
     const references = scanReferences(state?.repo_dir || process.cwd(), stateDir, packDef);
-    if (references.skipped) {
-      lines.push(`没扫（${references.skipped}）。`);
-    } else if (references.matches.size) {
-      for (const [file, term] of references.matches) lines.push(`- \`${file}\`（命中 \`${term}\`）`);
-    } else {
-      lines.push('未找到范围外的引用文件。');
+    if (references.skipped || references.matches.size) {
+      lines.push('## 范围外相关引用（只读参考）');
+      if (references.skipped) {
+        lines.push(`没扫（${references.skipped}）。`);
+      } else {
+        lines.push('以下文件不在本包授权修改范围内，仅供只读核对调用与影响；确需修改时不要直接改动，按「超范围没改」或「没做完」报告。');
+        for (const [file, term] of references.matches) lines.push(`- \`${file}\`（命中 \`${term}\`）`);
+      }
+      lines.push('');
     }
-    lines.push('');
 
-    lines.push('## 转来的发现');
     if (packDef.forwarded_findings?.length) {
+      lines.push('## 转来的发现');
       for (const finding of packDef.forwarded_findings) {
         lines.push(`- 来源包 ${finding.from_pack_id}。原因：${finding.reason}`);
         lines.push(`  ${finding.content}`);
       }
-    } else {
-      lines.push('暂无。');
+      lines.push('');
     }
-    lines.push('');
     addArtifactDirectory(lines, stateDir, pack.id);
 
     if (isRepair) {
       addReviewFindings(lines, '要修的问题', pack.pending_blocking_findings);
+      if (pack.evidence_pending?.length) {
+        lines.push('## 返工时一并核对的证据缺口');
+        for (const item of pack.evidence_pending) {
+          lines.push(`- ${item.id}：${[item.note, item.evidence].filter(Boolean).join('；') || '缺少实测记录'}`);
+        }
+        lines.push('');
+      }
       addReviewFindings(lines, '顺手一起修（不阻断）', inRoundTechDebt(stateDir, pack.id));
     }
 
@@ -669,13 +678,13 @@ export function buildTaskPrompt(ctx, { pack, packDef, stage, runDir, instance })
       '- 需要人做什么：写成人能直接照做的动作，比如把某个文件加进范围、提供某项配置、在两个做法里选一个',
       '完成目标时省略该节。');
     lines.push('', '完成目标时，在最终回复末尾固定写三节：`## 原因`（为什么要改，修问题就写根因）、`## 怎么解决的`（改了哪些地方、为什么这么改）、`## 怎么验证的`。写了「没做完」时省略这三节。');
-    lines.push('', '`## 怎么验证的` 按验收逐条写，每条一行，格式为 `- AC1：做了什么，看到什么，证据在哪`。实现已完成，仅缺实测记录或约定由总控取证时，写 `- AC1：待补证 原因`，保留完成说明，不写「没做完」。实际失败要报告失败，人验项不用写。');
+    lines.push('', '`## 怎么验证的` 按验收逐条写，每条一行，格式为 `- AC1：做了什么，看到什么，证据在哪`，写明实测条件和脱敏记录位置，结论交独立审查。实现已完成但缺环境、样本、权限或记录时，写 `- AC1：待补证 原因`，保留完成说明，不写「没做完」。实际失败要报告失败，人验项不用写。');
   }
 
   lines.push('', '## 性能与失败场景',
     '仅在本轮允许的实现、修复或审查范围内检查相关风险，优先处理高概率或高影响问题。',
-    '- 数据量、请求量或并发增长后，检查循环查库、SQL 扫描范围、重复计算、批量处理、内存占用和网络调用成本。',
-    '- 从异常输入、空值、边界、重复请求、并发竞争、外部依赖失败和部分成功等场景反推预期行为，核对现有保护和验证证据。',
+    '- 数据量、请求量或并发增长后，按实际规模和索引检查循环查库、SQL 扫描范围、重复计算、批量处理、内存占用和网络调用成本，仅在授权范围内核实执行计划。',
+    '- 从反例、应保持不变的结果、异常输入、空值、边界、重复请求、并发竞争、外部依赖失败和部分成功等场景反推预期行为，核对现有保护和验证证据。',
     '区分实际验证与推断，说明关键验证缺口。不得凭假设新增验收条件或扩大本轮范围。', '');
 
   addLessonCards(lines, selectCards(ctx, packDef, { role: stage === 'review' ? 'review' : 'dev', instance }));

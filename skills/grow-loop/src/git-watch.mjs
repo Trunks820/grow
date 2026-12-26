@@ -22,14 +22,21 @@ function git(cwd, args, input) {
 
 const gitPaths = (output) => [...new Set(output.split('\0').filter(Boolean))];
 
-function gitWithIndex(cwd, args, indexFile) {
+function gitWithIndex(cwd, args, indexFile, allowNonGit = false) {
   try {
     return execFileSync('git', args, {
       cwd, encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, GIT_INDEX_FILE: indexFile }
+      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      env: { ...process.env, LC_ALL: 'C', GIT_INDEX_FILE: indexFile }
     });
-  } catch {
-    return null;
+  } catch (error) {
+    const stderr = String(error.stderr ?? '');
+    if (allowNonGit && (error.code === 'ENOENT' || /fatal: not a git repository/i.test(stderr)) && !hasGitMarker(cwd)) return null;
+    // Keep diagnostics useful without exposing paths, filter output or command arguments.
+    const reason = /permission denied|access is denied|unable to unlink|in use|index\.lock/i.test(stderr) ? '文件占用或权限不足'
+      : /unable to stat/i.test(stderr) ? '无法读取文件状态'
+      : error.code || error.signal || 'exit ' + error.status;
+    throw Error(`Git 快照采集失败（${args[0]}，${reason}）。请排除故障后重试登记，保留原记录，不要重放写操作。`);
   }
 }
 
@@ -37,23 +44,31 @@ function gitWithIndex(cwd, args, indexFile) {
  * The worktree as a commit would store it, written to a tree object through a scratch index so the
  * real index and the worktree stay untouched. Line endings and filters apply exactly as in a commit.
  */
-export function snapshotReviewedTree(repoDir, scratchDir, plans) {
-  const realIndex = git(repoDir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])?.trim();
+export function snapshotReviewedTree(repoDir, scratchDir, plans, gitExpected = false) {
+  const indexFile = path.resolve(scratchDir, `review-index-${process.pid}-${Date.now()}`);
+  const realIndex = gitWithIndex(repoDir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'],
+    process.env.GIT_INDEX_FILE, !gitExpected)?.trim();
   if (!realIndex) return null;
-  const indexFile = path.join(scratchDir, `review-index-${process.pid}-${Date.now()}`);
   try {
     // Starting from the real index keeps files staged on purpose, even ignored ones; a new repository has none.
-    if (existsSync(realIndex)) copyFileSync(realIndex, indexFile);
+    if (lstatSync(realIndex, { throwIfNoEntry: false })) copyFileSync(realIndex, indexFile);
+    const progress = progressFiles(repoDir, plans).map(file => ':(literal)' + file);
+    const untracked = progress.length ? gitWithIndex(repoDir, ['ls-files', '--others', '-z', '--', ...progress], indexFile) : '';
+    const exclude = gitPaths(untracked).map(file => ':(exclude,literal)' + file);
+    // Remove unstaged deletions from the scratch index before renormalizing its remaining entries.
+    gitWithIndex(repoDir, ['add', '-A', '--', '.', ...exclude], indexFile);
     // The copied index keeps the real one's file times, which can match a same-size edit made in the
     // same second; rehashing every tracked file keeps such an edit from looking unchanged.
-    if (gitWithIndex(repoDir, ['add', '--renormalize', '--', '.'], indexFile) === null) return null;
-    const progress = progressFiles(repoDir, plans).map(file => ':(literal)' + file);
-    const untracked = progress.length ? git(repoDir, ['ls-files', '--others', '-z', '--', ...progress]) : '';
-    const exclude = gitPaths(untracked ?? '').map(file => ':(exclude,literal)' + file);
-    if (gitWithIndex(repoDir, ['add', '-A', '--', '.', ...exclude], indexFile) === null) return null;
-    return gitWithIndex(repoDir, ['write-tree'], indexFile)?.trim() || null;
+    gitWithIndex(repoDir, ['add', '--renormalize', '--', '.'], indexFile);
+    const tree = gitWithIndex(repoDir, ['write-tree'], indexFile).trim();
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) throw Error('Git 快照采集失败（write-tree 没有返回有效树）。');
+    return tree;
+  } catch (error) {
+    if (!error.code) throw error;
+    throw Error(`Git 快照采集失败（临时索引，${error.code}）。请排除故障后重试登记。`);
   } finally {
-    rmSync(indexFile, { force: true });
+    try { rmSync(indexFile, { force: true }); }
+    catch (error) { throw Error(`Git 快照临时索引清理失败（${error.code}）。请检查文件占用后重试登记。`); }
   }
 }
 

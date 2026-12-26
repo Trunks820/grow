@@ -43,7 +43,7 @@
 
 `next_command` 沿用 `next` 的建议。实现阶段先预演，标准外部执行器在任务书核对通过后优先用 `run-pack`，沿用原工作区和宿主。预演过期时重新预演。手动流程仍可逐步派单。等待 `self` 时，实施成功后把完成说明写进文件，运行 `grow-loop record implement --passed --note-file <完成说明.md>`。必须明确选择一个结果，误用 `--report` 不会消耗修复次数。审查交给独立审查员。`grow-loop record commit --from-git` 在完成本地提交后登记。`NEEDS_FILL` 时先改清单，再运行建议的 `manifest-ack`。
 
-审查仅缺证时，`next` 和 `run-pack` 返回 `EVIDENCE_INCOMPLETE`。`now.phase` 仍是 `REVIEW`，`waiting_for` 为 `coordinator`，`reason` 为 `EVIDENCE_INCOMPLETE`。总控按 `missing` 中的验收编号补齐可复核记录，每项一行，例如 `AC2：测试版本、操作、实测结果、日志位置`。运行 `grow-loop record evidence --note-file <证据.md>` 后按 `next` 继续。登记证据不代表通过审查。
+缺证时，`next` 和 `run-pack` 返回 `EVIDENCE_INCOMPLETE`。`now.phase` 仍是 `REVIEW`，`waiting_for` 为 `coordinator`，`reason` 为 `EVIDENCE_INCOMPLETE`。同一有效 Git 快照下可分批运行 `grow-loop record evidence --note-file <证据.md>`，每项一行，例如 `AC2：条件、观察、脱敏日志位置`，缺环境、样本或权限写 `AC3：待补证 原因`。`recorded` 列出已补编号，`missing` 和 `details` 给出缺项、原文与原因。实测失败用 `grow-loop record verify --failed --summary "<原因>"` 返工。补齐后仍需独立审查。
 
 ### `packs[]`
 

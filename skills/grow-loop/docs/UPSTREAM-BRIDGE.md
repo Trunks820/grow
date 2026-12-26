@@ -73,9 +73,9 @@ Use a loop manifest for a hand-authored package list, or import a JSON handoff f
 | `cross_module` | No | `true` auto-starts at `tier2` (configurable via `blast_radius.escalate_tier2_cross_module`). |
 | `tier` | No | `"tier1"` or `"tier2"`. Takes priority over automatic tier selection at preflight. The split and approval gates still apply. Use `pack tier` for in-progress changes. |
 | `scope_files` | Yes | File paths or glob patterns that define the package scope and appear in `task.md`. A package without at least one entry stops at `NEEDS_FILL` before it starts. Also used as a lower bound for `estimated_files`. Dispatch warns about directory entries here or in `co_change_files`. |
-| `pitfalls` | No | Array of string warnings that name specific code using backticks, file paths, or identifiers such as `itemRepo.findById` or `findById()`. |
-| `co_change_files` | No | Array of repo-relative file paths or glob patterns for files that the coordinator expects to change together. Keep authorized files in `scope_files`. |
-| `preserve_behaviors` | No | Array of strings describing existing behavior and applicable plan constraints. Imported from the handoff and included in implementation, repair, and both review rounds. |
+| `pitfalls` | No | Optional array of known traps or hard technical constraints (such as confirmed contracts or lock order), not step-by-step implementation plans. Omitted from briefs when empty. |
+| `co_change_files` | No | Optional array of verified repo-relative file paths or glob patterns that must change together. Out-of-scope and external-commit checks treat `co_change_files` together with `scope_files` as authorized scope, so never put speculative scan candidates here; keep primary paths in `scope_files` and omit when empty. |
+| `preserve_behaviors` | No | Optional array of strings describing existing behavior and hard plan constraints that implementation and review must preserve. Imported from the handoff and omitted when empty. |
 | `decisions` | No | Array of objects with `question`, verbatim `decision`, and an optional `at` timestamp (ISO 8601 or `null`). Task briefs include these alongside package questions and recorded gate decisions. `init`, `import`, `manifest-ack` and other manifest writes reject an entry without a non-empty `question` and `decision`. |
 | `forwarded_findings` | No | Findings added by `forward`. Each entry has `from_pack_id`, `content`, `reason`, and `at` (ISO 8601 timestamp). They appear in initial and repair implementation prompts. |
 | `acceptance_criteria` | Yes | Observable verification criteria injected into `task.md` and checked during `VERIFY`/`REVIEW`. A package without at least one criterion stops at `NEEDS_FILL` before it starts. |
@@ -131,7 +131,7 @@ After a manual edit, use `grow-loop status` to review the diff before `manifest-
 
 Changing a criterion, checker or evidence requirement invalidates previous results for that package. Run `next` again to verify and review the revised criteria. Committed packages retain their historical acceptance table. New or changed external operations need a separate approval with the human's words. An acknowledgment alone cannot authorize them.
 
-See [how to fill the package brief](../SKILL.md#step-1--read-the-code-and-complete-the-package-brief) for the three code-reading fields and verbatim decisions.
+See [confirming scope, constraints, and the package brief](../SKILL.md#step-1--confirm-scope-constraints-and-package-brief) for optional constraint fields, co-change scope rules, and verbatim decisions.
 
 The snapshot is created during initialization. A workspace from an older version takes its current manifest as the baseline on the first command. The comparison uses parsed JSON and reports changes to pack membership, the relative order of retained packs, and field values. Use the CLI to update loop state.
 

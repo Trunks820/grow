@@ -6,7 +6,6 @@ import { hasGlob, repoRelativePath } from './scope-paths.mjs';
 const inlineCode = /`([^`\r\n]+)`/g;
 const namedIdentifier = /(?<![\w$])[A-Za-z_$][\w$]*(?:[a-z0-9][A-Z]|_[A-Za-z0-9])[\w$]*/;
 const call = /(?<![\w$])([A-Za-z_$][\w$]*)\(/;
-const qualifiedName = /(?<![\w$])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+/;
 const commonNames = new Set(['main', 'init', 'test', 'setup']);
 // Callers in these languages name the file without its extension.
 const stemExtensions = new Set([
@@ -19,6 +18,15 @@ const genericStems = new Set([
   'config', 'const', 'constants', 'tests', 'setup', 'style', 'styles', 'router', 'routes', 'store',
   'state', 'client', 'server', 'views', 'settings', 'conftest', '__init__', '__main__'
 ]);
+const growArtifactDirs = ['.grow-me', '.loop', 'loop-lessons'];
+const growArtifactFiles = ['task.manifest.json', 'task.loop.html'];
+
+function isGrowArtifact(file) {
+  const parts = file.split('/');
+  const basename = parts.at(-1);
+  return growArtifactFiles.includes(basename)
+    || parts.slice(0, -1).some((part) => growArtifactDirs.includes(part));
+}
 
 function fileStem(file) {
   const basename = path.posix.basename(file);
@@ -28,12 +36,6 @@ function fileStem(file) {
   // Skip test and declaration names such as orderService.test.ts and global.d.ts.
   if (stem.includes('.') || stem.length < 5 || genericStems.has(stem.toLowerCase())) return null;
   return stem;
-}
-
-export function namesCode(hint) {
-  return [...hint.matchAll(inlineCode)].some((match) => match[1].trim()) ||
-    qualifiedName.test(hint) || /[\w/-]+\.[A-Za-z0-9]+\b/.test(hint) ||
-    namedIdentifier.test(hint) || call.test(hint);
 }
 
 function functionNames(hint) {
@@ -82,11 +84,20 @@ export function scanReferences(repoDir, stateDir, { scope_files = [], co_change_
     if (stem && !terms.has(stem)) terms.set(stem, true);
   }
 
-  const statePath = repoRelativePath(path.resolve(stateDir), repoDir);
-  const exclusions = [...new Set([...scope, ...coChange])].map((file) =>
+  const statePath = stateDir ? repoRelativePath(path.resolve(stateDir), repoDir) : null;
+  const exclusionSet = new Set([...scope, ...coChange].map((file) =>
     hasGlob(file) ? `:(exclude,glob)${file}` : `:(exclude,literal)${file}`
-  );
-  if (statePath && statePath !== '.') exclusions.push(`:(exclude,literal)${statePath.replace(/\/$/, '')}/`);
+  ));
+  if (statePath && statePath !== '.') exclusionSet.add(`:(exclude,literal)${statePath.replace(/\/$/, '')}/`);
+  for (const dir of growArtifactDirs) {
+    exclusionSet.add(`:(exclude,literal)${dir}/`);
+    exclusionSet.add(`:(exclude,glob)**/${dir}/**`);
+  }
+  for (const file of growArtifactFiles) {
+    exclusionSet.add(`:(exclude,literal)${file}`);
+    exclusionSet.add(`:(exclude,glob)**/${file}`);
+  }
+  const exclusions = [...exclusionSet];
 
   const options = {
     cwd: repoDir,
@@ -111,7 +122,9 @@ export function scanReferences(repoDir, stateDir, { scope_files = [], co_change_
     let candidateFiles = [];
     try {
       const output = execFileSync('git', args, options);
-      candidateFiles = output.split('\0').filter(Boolean).map((file) => file.replace(/\\/g, '/'));
+      candidateFiles = output.split('\0').filter(Boolean)
+        .map((file) => file.replace(/\\/g, '/'))
+        .filter((file) => !isGrowArtifact(file));
     } catch (error) {
       if (error.status !== 1) throw error;
     }

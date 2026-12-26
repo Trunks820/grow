@@ -117,6 +117,13 @@ export function reconcilePackRequirements(state, previous, manifest) {
   const invalidated = [];
   for (const old of previous.packs) {
     const pack = state.packs[old.id];
+    if (pack?.human_checks?.length) {
+      const current = new Map(packAcceptance(next.get(old.id)).map(c => [c.id, c]));
+      const prior = new Map(packAcceptance(old).map(c => [c.id, c]));
+      for (const record of pack.human_checks) {
+        if (!isDeepStrictEqual(prior.get(record.id), current.get(record.id))) record.superseded = true;
+      }
+    }
     if (pack?.status === 'COMMITTED' && !pack.committed_acceptance
       && (!next.has(old.id) || !isDeepStrictEqual(packAcceptance(old), packAcceptance(next.get(old.id))))) {
       // A later removal and reinsertion must not relabel the committed evidence.

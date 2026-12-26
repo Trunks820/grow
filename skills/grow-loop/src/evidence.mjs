@@ -5,7 +5,7 @@ import { summarizeLessons } from './lesson-cards.mjs';
 import { buildRedactor } from './redact.mjs';
 import { completionSections } from './task-builder.mjs';
 import { getTierReviews, passedByLabel, TIER_LABELS, tierKey } from './router.mjs';
-import { acceptanceEvidenceFromNote, packAcceptance } from './acceptance.mjs';
+import { acceptanceEvidenceFromNote, humanCheck, humanLabels, packAcceptance } from './acceptance.mjs';
 import { packTimings } from './report.mjs';
 import { tokenSummary, usageRows } from './token-usage.mjs';
 
@@ -326,12 +326,17 @@ export function generateEvidencePack(ctx, outputPath) {
   // 8. Each criterion with the executor's evidence, the reviewer's result, and a column for the human.
   lines.push('### 8. 验收对照表');
   lines.push('');
-  lines.push('逐项列出执行者的验证记录、总控补证及审查员结论。「你确认」一栏留给你填。');
+  lines.push('「你确认」显示已登记的人验结果和时间。用户原话只留在本地事件记录里。');
   lines.push('');
   const resultLabels = { pass: '通过', fail: '没过', no_evidence: '没证据' };
   let acceptancePacks = 0;
   for (const id of state.pack_order) {
-    const acceptance = state.packs[id].committed_acceptance ?? packAcceptance(definitions.get(id));
+    const pack = state.packs[id];
+    const live = packAcceptance(definitions.get(id));
+    // Keep machine evidence next to its original wording. Human decisions use the current criteria.
+    const acceptance = pack.committed_acceptance && definitions.has(id)
+      ? [...pack.committed_acceptance.filter(c => c.checker !== 'human'), ...live.filter(c => c.checker === 'human')]
+      : pack.committed_acceptance ?? live;
     if (!acceptance.length) continue;
     acceptancePacks += 1;
     const note = staleNotes.has(id) ? null : finalImplementations.get(id)?.completion_note;
@@ -344,14 +349,18 @@ export function generateEvidencePack(ctx, outputPath) {
     lines.push(`#### ${esc(id)} · ${esc(state.packs[id].title)}`, '');
     lines.push('| 验收 | 谁来验 | 验收证据 | 审查员结论 | 你确认 |');
     lines.push('|---|---|---|---|---|');
-    for (const { id: criterion, text, checker } of acceptance) {
+    for (const item of acceptance) {
+      const { id: criterion, text, checker } = item;
       const result = results.get(criterion);
       const reviewer = checker === 'human' ? '人验'
         : result ? `${resultLabels[result.result] ?? result.result}${result.evidence || result.note ? `：${result.evidence || result.note}` : ''}` : '这一版还没审';
       const extra = supplement.get(criterion);
-      const given = [executorEvidence.get(criterion), extra && '总控补证：' + extra].filter(Boolean).join(' / ')
-        || (checker === 'human' ? '人验' : staleNotes.has(id) ? '标准已变，待补证据' : '没写');
-      lines.push(`| ${esc(`${criterion} · ${text}`)} | ${checker === 'human' ? '你' : '执行者交、审查员核对'} | ${esc(given)} | ${esc(reviewer)} |  |`);
+      const given = checker === 'human' ? '人验'
+        : [executorEvidence.get(criterion), extra && '总控补证：' + extra].filter(Boolean).join(' / ')
+          || (staleNotes.has(id) ? '标准已变，待补证据' : '没写');
+      const decision = checker === 'human' && humanCheck(pack, item);
+      const confirmation = decision ? humanLabels[decision.result] + (decision.at ? ' · ' + decision.at : '') : '';
+      lines.push(`| ${esc(`${criterion} · ${text}`)} | ${checker === 'human' ? '你' : '执行者交、审查员核对'} | ${esc(given)} | ${esc(reviewer)} | ${esc(confirmation)} |`);
     }
     lines.push('');
   }

@@ -6,11 +6,12 @@ import { getPackDef, getRepairRounds, getTierReviews, passedByLabel } from './ro
 import { summarizeLessons } from './lesson-cards.mjs';
 import { tokenSummary, usageRows } from './token-usage.mjs';
 import { checksFor } from './plan-progress.mjs';
+import { humanCheck, humanLabels, packAcceptance } from './acceptance.mjs';
 
 function finalChecks(state, manifest, show, brief = false) {
   const results = [];
   for (const def of manifest.packs) {
-    const finals = def.acceptance_details?.filter(d => d.final === true) ?? [];
+    const finals = def.acceptance_details?.filter(d => d.final === true && d.checker !== 'human') ?? [];
     if (!finals.length) continue;
     const pack = state.packs[def.id];
     const checks = new Map(checksFor(def, def, pack));
@@ -26,6 +27,22 @@ function finalChecks(state, manifest, show, brief = false) {
   const summary = '业务联验 · 审查通过 ' + (results.length - open.length) + '/' + results.length;
   if (brief) return [summary + (open.length ? ' · 另有 ' + open.length + ' 项待核对' : '')];
   return ['- ' + summary, ...open.map(x => '  - ' + x.id + ' · ' + labels[x.result])];
+}
+
+function humanChecks(state, manifest, show, brief = false) {
+  const rows = [];
+  for (const def of manifest.packs) {
+    for (const item of packAcceptance(def)) {
+      if (item.checker !== 'human') continue;
+      const { result, at } = humanCheck(state.packs[def.id], item);
+      const label = show(def.id) + '/' + show(item.id) + (item.final ? ' · 业务联验' : '');
+      rows.push({ result, line: label + ' · ' + humanLabels[result] + (at ? ' · ' + at : '') });
+    }
+  }
+  if (!rows.length) return [];
+  const counts = Object.keys(humanLabels).map(key => [key, rows.filter(r => r.result === key).length]);
+  const summary = '人工验收 · ' + counts.filter(([, n]) => n).map(([key, n]) => humanLabels[key] + ' ' + n).join(' · ');
+  return brief ? [summary] : ['- ' + summary, ...rows.map(row => '  - ' + row.line)];
 }
 
 const PHASE_LABELS = {
@@ -200,6 +217,7 @@ export function buildProgressReport(ctx, { brief = false } = {}) {
     ...(sameTool.length ? [`- 同工具只读复核 ${sameTool.length} 轮（${[...new Set(sameTool.map(e => show(e.pack_id)))].join('、')}），未验证跨模型独立性。`] : []),
     `- 机器验证：${verifyLine}`,
     ...finalChecks(state, manifest, show),
+    ...humanChecks(state, manifest, show),
     ...timingLines(packs, events),
     ...tokenSummary(usageRows(events)),
     `- 完成说明缺段：${notes.length ? notes.join('、') : '无'}`,
@@ -264,6 +282,7 @@ function briefReport(ctx, show) {
       if (line) lines.push(line);
     }
   }
+  lines.push(...humanChecks(state, ctx.manifest, show, true));
   if (ideas?.stale_packs.length) {
     const ids = ideas.stale_packs;
     const list = ids.length <= 3 && ids.join('、').length <= 20 ? ids.map(id => compact(id, 20)).join('、') : ids.length + ' 个包';

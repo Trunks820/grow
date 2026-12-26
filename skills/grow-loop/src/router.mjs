@@ -6,7 +6,7 @@ import { buildRedactor } from './redact.mjs';
 import { repoRelativePath } from './scope-paths.mjs';
 import { packFillSteps, packNeeds } from './handoff.mjs';
 import { ambiguityGate, approvedEffectKeys, effectGate, pendingEffects, pendingQuestions, questionGroups, refreshQuestions } from './question-scope.mjs';
-import { acceptanceEvidenceFromNote, packAcceptance, reviewedAcceptance } from './acceptance.mjs';
+import { acceptanceEvidenceFromNote, humanCheck, humanVersion, packAcceptance, reviewedAcceptance } from './acceptance.mjs';
 import { matchesPreview, parseBlockedParts, taskBriefWarnings, taskFingerprint } from './task-builder.mjs';
 import { getVerificationCommands } from './verify.mjs';
 import { ALLOWED_GATE_REASONS, createGate, PREFLIGHT_GATE_REASONS } from './gate.mjs';
@@ -379,10 +379,15 @@ export function buildNextDirective(ctx, pack, packDef) {
 
   if (pack.status === 'IMPLEMENT') {
     const isRepair = getRepairRounds(pack) > 0;
+    const redact = buildRedactor(config?.redaction?.extra_patterns || []);
     return {
       action: 'IMPLEMENT',
       mode: isRepair ? 'REPAIR' : 'INITIAL',
       ...packInfo,
+      ...(isRepair ? {
+        ...(pack.evidence_pending && { evidence_pending: pendingDetails(ctx, pack, packDef) }),
+        ...(pack.last_verify?.passed === false && { verification_failure: redact.redactString(pack.last_verify.summary) })
+      } : { acceptance: reviewedAcceptance(packDef).map(({ id, text }) => ({ id, text: redact.redactString(text) })) }),
       tier: pack.current_tier,
       instance: pack.active_instance,
       repair_budget: {
@@ -415,7 +420,7 @@ export function buildNextDirective(ctx, pack, packDef) {
   if (pack.status === 'REVIEW') {
     if (pack.evidence_pending) {
       return {
-        action: 'EVIDENCE_INCOMPLETE', ...packInfo, ...evidenceRequest(pack),
+        action: 'EVIDENCE_INCOMPLETE', ...packInfo, ...evidenceRequest(ctx, pack),
         next_command: forPack(NEXT_COMMANDS.evidence)
       };
     }
@@ -739,24 +744,36 @@ function completionRecord(config, completion, def) {
   return { ...record, missing: [...completion.missing] };
 }
 
-function evidenceRequest(pack) {
+function pendingDetails(ctx, pack, def) {
+  const criteria = new Map(reviewedAcceptance(def).map(c => [c.id, c.text]));
+  const redactor = buildRedactor(ctx.config?.redaction?.extra_patterns || []);
+  return pack.evidence_pending.map(item => ({ ...item, text: redactor.redactString(criteria.get(item.id) ?? '') }));
+}
+
+function evidenceRequest(ctx, pack) {
+  const def = getPackDef(ctx.manifest, pack.id);
+  const missing = pack.evidence_pending.map(item => item.id);
+  const supplied = acceptanceEvidenceFromNote(pack.evidence_note, reviewedAcceptance(def).map(c => c.id));
   return {
-    missing: pack.evidence_pending.map(item => item.id),
-    details: pack.evidence_pending,
+    recorded: [...supplied.keys()].filter(id => !missing.includes(id)),
+    missing,
+    details: pendingDetails(ctx, pack, def),
     next_command: NEXT_COMMANDS.evidence,
-    hint: '每项一行「AC1：环境、版本、操作、实际结果和可核对的记录位置」。优先复用实跑记录，不重放写操作。补证后独立只读复核。'
+    hint: '可分批补齐，每项一行「AC1：条件、观察、脱敏记录位置」。复用实测，不重放写操作。缺环境、样本或权限写「AC2：待补证 原因」。实测失败用 record verify --failed --summary "<原因>"。补齐后独立复核。'
   };
 }
 
 const unavailableEvidence = text => /^(?:待补证|没做|no_evidence\b)/i.test(text);
 
-// An implementation can be ready while runtime checks belong to the coordinator.
-function evidenceAfterVerification(pack, def) {
-  const ids = reviewedAcceptance(def).map(item => item.id);
-  const note = pack.completion_note;
-  const entries = note?.criterion_evidence
+function completionEvidence(note, ids) {
+  return note?.criterion_evidence
     ? new Map(note.criterion_evidence.map(c => [c.id, c.text]))
     : acceptanceEvidenceFromNote(note?.verification, ids);
+}
+
+function evidenceAfterVerification(pack, def) {
+  const ids = reviewedAcceptance(def).map(item => item.id);
+  const entries = completionEvidence(pack.completion_note, ids);
   const supplied = acceptanceEvidenceFromNote(pack.evidence_note, ids);
   const pending = new Map((pack.evidence_pending ?? []).map(item => [item.id, item]));
   for (const [id, text] of entries) {
@@ -766,6 +783,11 @@ function evidenceAfterVerification(pack, def) {
   }
   if (pending.size) pack.evidence_pending = [...pending.values()];
   return pending.size || pack.evidence_note || ids.some(id => !entries.has(id));
+}
+
+function captureTree(ctx, pack) {
+  return snapshotReviewedTree(ctx.state.repo_dir, ctx.stateDir, ctx.state.plan_progress,
+    Boolean(pack.evidence_tree || pack.base_commit || pack.start_worktree != null));
 }
 
 function reverifyEvidence(ctx, pack) {
@@ -787,19 +809,35 @@ export function recordEvidence(ctx, { packId, markdown }) {
   if (pack.status !== 'REVIEW' || pack.inflight_run || pack.gate) throw Error('只能在待审且未派单时补证。');
   const ids = reviewedAcceptance(getPackDef(ctx.manifest, pack.id)).map(c => c.id);
   const rows = acceptanceEvidenceFromNote(markdown, ids);
-  if ([...rows.values()].some(unavailableEvidence)) throw Error('补证需要可核验的实际记录，不能填写待补证。');
-  const missing = (pack.evidence_pending ?? []).filter(({ id }) => !rows.get(id));
-  if (missing.length) throw Error('请补齐验收证据：' + missing.map(item => item.id).join('、'));
   if (!rows.size) throw Error('每条验收证据请单独写一行，如「AC1：实跑结果和记录位置」。');
   const redactor = buildRedactor(ctx.config?.redaction?.extra_patterns || []);
-  const combined = new Map([...acceptanceEvidenceFromNote(pack.evidence_note, ids), ...rows]);
-  const note = [...combined].map(([id, text]) => id + '：' + redactor.redactString(text)).join('\n');
+  const combined = acceptanceEvidenceFromNote(pack.evidence_note, ids);
+  const pending = new Map((pack.evidence_pending ?? []).map(item => [item.id, item]));
+  for (const [id, text] of rows) {
+    const value = redactor.redactString(text);
+    if (unavailableEvidence(text)) {
+      rows.delete(id);
+      const previous = pending.get(id);
+      const reasons = new Set(previous?.note?.split('；') ?? []);
+      for (const part of value.split('；')) reasons.add(part);
+      pending.set(id, { ...previous, id, note: [...reasons].join('；') });
+    } else if (pending.has(id) && combined.get(id) === value) {
+      rows.delete(id);
+    } else {
+      pending.delete(id);
+      combined.set(id, value);
+    }
+  }
+  const missing = [...pending.values()];
+  const note = [...combined].map(([id, text]) => id + '：' + text).join('\n');
   if (note.length > 16000) throw Error('证据摘要过长，请保留结果和可核验的位置。');
-  const tree = snapshotReviewedTree(ctx.state.repo_dir, ctx.stateDir, ctx.state.plan_progress);
+  const tree = captureTree(ctx, pack);
   if (pack.evidence_tree && tree !== pack.evidence_tree) return reverifyEvidence(ctx, pack);
-  const needsVerification = !tree || !pack.evidence_tree;
-  pack.evidence_note = note;
-  delete pack.evidence_pending;
+  const needsVerification = rows.size > 0 && (!tree || !pack.evidence_tree);
+  if (missing.length && needsVerification) throw Error('没有可比对的快照，请一次补齐验收证据：' + missing.map(c => c.id).join('、'));
+  if (note) pack.evidence_note = note;
+  if (missing.length) pack.evidence_pending = missing;
+  else delete pack.evidence_pending;
   delete pack.prepared_run;
   delete pack.review_session;
   if (needsVerification) {
@@ -807,12 +845,14 @@ export function recordEvidence(ctx, { packId, markdown }) {
     pack.review_changed_questions = true;
     pack.last_verify = null;
   }
-  pack.evidence_tree = tree;
+  if (rows.size) pack.evidence_tree = tree;
   appendEvent(ctx.stateDir, ctx.config, {
     type: 'evidence_recorded', pack_id: pack.id, ids: [...rows.keys()], reverify: needsVerification, note
   });
   saveState(ctx.stateDir, ctx.state);
-  return { outcome: needsVerification ? 'ready_for_verify' : 'ready_for_review', pack_id: pack.id,
+  const receipt = { pack_id: pack.id, recorded: [...combined.keys()].filter(id => !pending.has(id)), missing: [...pending.keys()] };
+  if (missing.length) return { outcome: 'evidence_incomplete', ...receipt, ...evidenceRequest(ctx, pack) };
+  return { outcome: needsVerification ? 'ready_for_verify' : 'ready_for_review', ...receipt,
     next_command: needsVerification ? NEXT_COMMANDS.verify :
       runPackCommand(ctx, pack, getPackDef(ctx.manifest, pack.id), { suggestPreview: true }) ?? NEXT_COMMANDS.review };
 }
@@ -992,6 +1032,13 @@ export function recordImplementOutcome(ctx, payload) {
   if (payload.passed) {
     const scan = scanOutOfScopeChanges(ctx, pack, getPackDef(ctx.manifest, pack.id));
     const completion = completionRecord(config, payload.completionNote, getPackDef(ctx.manifest, pack.id));
+    // Only a new implementation receipt can answer a gap left by the previous review.
+    if (pack.evidence_pending && completion) {
+      const entries = completionEvidence(completion, pack.evidence_pending.map(c => c.id));
+      const remaining = pack.evidence_pending.filter(({ id }) => !entries.get(id) || unavailableEvidence(entries.get(id)));
+      if (remaining.length) pack.evidence_pending = remaining;
+      else delete pack.evidence_pending;
+    }
     if (completion) pack.completion_note = completion;
     else delete pack.completion_note;
     appendEvent(stateDir, config, {
@@ -1055,7 +1102,9 @@ export function recordVerifyOutcome(ctx, payload) {
   const { stateDir, config, state } = ctx;
   const pack = getWritablePack(ctx, payload.packId);
   const budgets = getBudgets(config);
-  if (pack.evidence_pending && pack.status !== 'VERIFY') throw Error('本包待补证或返工，请按 grow-loop next 继续。');
+  const failedCheck = pack.status === 'REVIEW' && payload.passed === false && payload.source !== 'cli'
+    && !pack.inflight_run && !pack.gate && !payload.environmentReason;
+  if (pack.evidence_pending && pack.status !== 'VERIFY' && !failedCheck) throw Error('本包待补证或返工，请按 grow-loop next 继续。');
   if (payload.source === 'cli' && 'previousVerifyAt' in payload
       && (pack.status !== 'VERIFY' || state.loop_status === 'ABORTED'
         || (pack.last_verify?.at ?? null) !== payload.previousVerifyAt)) {
@@ -1068,11 +1117,16 @@ export function recordVerifyOutcome(ctx, payload) {
   // 'cli' = grow-loop ran the configured commands and checked exit codes itself;
   // 'self_reported' = the coordinator asserted the outcome via `record verify`.
   const source = payload.source === 'cli' ? 'cli' : 'self_reported';
+  const summary = buildRedactor(config?.redaction?.extra_patterns || []).redactString(payload.summary || '');
 
+  const skipReview = budgets.reviewMode === 'none' && !pack.evidence_pending && !pack.evidence_note;
+  if (payload.passed && !skipReview && evidenceAfterVerification(pack, getPackDef(ctx.manifest, pack.id))) {
+    pack.evidence_tree = captureTree(ctx, pack);
+  }
   pack.last_verify = {
     passed: Boolean(payload.passed),
     source,
-    summary: payload.summary || '',
+    summary,
     command: payload.command || null,
     run_dir: payload.runDir || null,
     at: new Date().toISOString()
@@ -1092,7 +1146,7 @@ export function recordVerifyOutcome(ctx, payload) {
     pack_id: pack.id,
     passed: Boolean(payload.passed),
     source,
-    summary: payload.summary || '',
+    summary,
     command: payload.command || null,
     implement_run_id: pack.last_run_id ?? null,
     ...(source === 'cli' && {
@@ -1111,13 +1165,13 @@ export function recordVerifyOutcome(ctx, payload) {
     const fields = Object.fromEntries(verifyRepairFields.map((field) => [field, pack[field]]));
     fields.repair_rounds = getRepairRounds(pack);
     pack.last_verify.repair_undo = { fields };
-    return applyRepairLadder(ctx, pack, 'VERIFY', payload.summary || '测试没过');
+    return applyRepairLadder(ctx, pack, 'VERIFY', summary || '测试没过');
   }
 
   // Verify passed! Decide whether to run closing review or commit.
   if (payload.baseline) pack.last_passed_baseline_failures = payload.baseline.failures;
   else delete pack.last_passed_baseline_failures;
-  if (budgets.reviewMode === 'none' && !pack.evidence_pending && !pack.evidence_note) {
+  if (skipReview) {
     delete pack.review_changed_questions;
     pack.status = 'READY_TO_COMMIT';
     pack.passed_by = { kind: 'no_review', implement_run_id: pack.last_run_id ?? null };
@@ -1127,11 +1181,8 @@ export function recordVerifyOutcome(ctx, payload) {
 
   // Every version headed for a commit gets reviewed: the review cap is checked when a review fails.
   pack.status = 'REVIEW';
-  if (evidenceAfterVerification(pack, getPackDef(ctx.manifest, pack.id))) {
-    pack.evidence_tree = snapshotReviewedTree(state.repo_dir, stateDir, state.plan_progress);
-  }
   saveState(stateDir, state);
-  if (pack.evidence_pending) return { outcome: 'evidence_incomplete', ...evidenceRequest(pack) };
+  if (pack.evidence_pending) return { outcome: 'evidence_incomplete', ...evidenceRequest(ctx, pack) };
   return {
     outcome: 'ready_for_review',
     next_review_round: pack.review_rounds + 1,
@@ -1254,7 +1305,7 @@ function requestEvidence(ctx, pack, budgets) {
     return { outcome: 'paused_review_cap_reached', gate, question: buildQuestion(ctx, pack) };
   }
   saveState(ctx.stateDir, ctx.state);
-  return { outcome: 'evidence_incomplete', ...evidenceRequest(pack) };
+  return { outcome: 'evidence_incomplete', ...evidenceRequest(ctx, pack) };
 }
 
 function recordReviewResult(ctx, payload) {
@@ -1305,8 +1356,8 @@ function recordReviewResult(ctx, payload) {
   if (claimedModel && claimedModel !== registeredModel) {
     throw new Error(`审查结果没记：审查员「${reviewer}」登记的模型是 ${registeredModel}，报告写的是 ${claimedModel}，对不上。`);
   }
+  const reviewedTree = captureTree(ctx, pack);
   const { executor, selfRunId } = completeSelfRun(ctx, pack, 'review', payload, 'completed', selfReviewer || reviewer);
-  const reviewedTree = snapshotReviewedTree(state.repo_dir, stateDir, state.plan_progress);
   if (pack.evidence_note && pack.evidence_tree && reviewedTree !== pack.evidence_tree) {
     return reverifyEvidence(ctx, pack);
   }
@@ -1643,9 +1694,13 @@ export function recordCommitOutcome(ctx, payload) {
   if (gitWatch?.status === 'blocked') return buildNextDirective(ctx, pack, packDef);
 
   updateVerificationBaseline(ctx, pack);
+  let confirmed = [];
   if (pack.passed_by?.kind === 'review' && pack.reviewed_tree && changedFiles) {
     const changed = differencesFromReviewed(ctx, pack, packDef, payload.sha, changedFiles);
     if (changed?.length) pack.passed_by.changed_after_review = changed;
+    if (changed?.length === 0 && pack.human_checks?.length) {
+      confirmed = packAcceptance(packDef).filter(c => c.checker === 'human' && humanCheck(pack, c).version);
+    }
   }
   delete pack.reviewed_tree;
   pack.commit = {
@@ -1659,6 +1714,9 @@ export function recordCommitOutcome(ctx, payload) {
     committed_at: new Date().toISOString()
   };
   pack.status = 'COMMITTED';
+  for (const c of confirmed) {
+    pack.human_checks.find(item => item.id === c.id).version = humanVersion(pack, c);
+  }
   pack.completed_at = new Date().toISOString();
   pack.gate = null;
   // Which version of the core ideas the package was built under (its last implementation), for the report after a change.
@@ -1686,6 +1744,35 @@ export function recordCommitOutcome(ctx, payload) {
     ...(gitWatch && { git_watch: gitWatch }),
     ...(payload.fromGit && scope.notices)
   };
+}
+
+export function recordHumanCheck(ctx, { packId, check, result, human }) {
+  const { stateDir, config, state, manifest } = ctx;
+  const def = manifest.packs.find(item => item.id === packId);
+  const pack = def && state.packs[packId];
+  const criterion = packAcceptance(def).find(c => c.id === check);
+  if (!pack || criterion?.checker !== 'human') throw Error('请指定当前包里标为人验的验收项。');
+  if (!['READY_TO_COMMIT', 'COMMITTED'].includes(pack.status) || pack.inflight_run || state.loop_status === 'ABORTED'
+      || (pack.status === 'READY_TO_COMMIT' && (pack.questions_changed || pack.review_changed_questions))) {
+    throw Error('请在包待提交、已提交或已登记外部完成后登记人验。');
+  }
+  if (!['passed','failed','blocked'].includes(result) || !human?.trim()) throw Error('请提供明确的人验结果和用户原话。');
+  const version = humanVersion(pack, criterion);
+  const previous = humanCheck(pack, criterion);
+  const receipt = { pack_id: packId, check, result };
+  if (previous.result === result) {
+    const quote = buildRedactor(config?.redaction?.extra_patterns || []).redactString(human);
+    const duplicate = readEvents(ctx.paths.eventsPath).some(e => e.type === 'human_check_recorded'
+      && e.ts === previous.at && e.pack_id === packId && e.check === check && e.human === quote);
+    if (duplicate) return { ...receipt, at: previous.at, unchanged: true };
+  }
+  const at = new Date().toISOString();
+  // Quotes are redacted by appendEvent. Keep them out of state, exports and CLI output.
+  appendEvent(stateDir, config, { type: 'human_check_recorded', ...receipt, ts: at, version, human });
+  pack.human_checks = (pack.human_checks ?? []).filter(item => item.id !== check);
+  pack.human_checks.push({ id: check, result, version, at });
+  saveState(stateDir, state);
+  return { ...receipt, at };
 }
 
 export function recordExternalCompletion(ctx, { packId, note }) {

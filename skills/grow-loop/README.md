@@ -1,14 +1,30 @@
 # grow-loop
 
-[统一开发仓](https://github.com/Trunks820/grow) · [反馈问题](https://github.com/Trunks820/grow/issues) · 本仓随正式版自动更新。用 Git 安装的用户可以继续在原目录运行 `git pull`。
+把写好的方案交给 AI，让它一次做完一项，按项目约定验证、审查。打开原来的 Grow Me 方案页，就能看到做到哪了、哪些还等你验。提交和推送都由你决定。
+
+![读书会示例的开发清单和验收进度随 Loop 更新](docs/progress.gif)
+
+*预览版演示 · 合成读书会方案，使用模拟开发和验收记录。下方安装命令获取正式版。*
+
+如果你的 AI 工具从 `~/.agents/skills` 加载技能，用 Git 安装即可。需要 Node.js 18 或以上版本。
+
+```sh
+git clone https://github.com/Trunks820/grow-loop.git ~/.agents/skills/grow-loop
+```
+
+把方案目录里的 `task.manifest.json` 交给 AI，再发一句话就能开始。
+
+> 用 grow-loop 接手这份方案，先查项目补齐开工信息，做完第一项给我看结果，提交前等我确认。
+
+[在原方案看进度](#在方案网页看进度) · [登记人工验收](#登记人工验收) · [变更记录](CHANGELOG.md) · [统一开发仓](https://github.com/Trunks820/grow) · [反馈问题](https://github.com/Trunks820/grow/issues)
 
 [![Tests](https://github.com/Trunks820/grow-loop/actions/workflows/test.yml/badge.svg)](https://github.com/Trunks820/grow-loop/actions/workflows/test.yml)
 [![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-`grow-loop` 帮助 Codex、Claude Code、DeepSeek Harness 等宿主按工作包完成代码交付。总控按 CLI 返回的动作派活，由 CLI 运行本机验证，再由审查者关包，总控登记本地提交。CLI 管理修复预算、人工门禁、教训和证据，其他宿主可以接着同一状态目录继续执行。[0.9.0 变更记录](CHANGELOG.md)
-
 ## 快速开始
+
+独立仓随正式版自动更新。用 Git 安装的用户可以在原目录运行 `git pull`。Codex、Claude Code、DeepSeek Harness 等工具可以沿用同一个工作区接着做。
 
 需要 Node.js 18 或以上版本和 Git，无需安装第三方依赖。克隆项目后可在仓库里运行 `npm test`，怎么验证改动见 [VERIFY.md](VERIFY.md)。Node.js 18.0.0 可用 `node test/grow-loop.test.mjs` 直接运行测试文件。
 
@@ -27,7 +43,7 @@ node "/path/to/grow-loop/bin/grow-loop.mjs" init --handoff task.manifest.json --
 - 项目缺少启动说明时，主持助手先查已有命令和构建脚本。验证标准和审查责任保持不变。确实缺少必要环境、权限或业务决定时才请你处理。
 - 同一次导入的多个包引用同一个待定问题时，提问会列出这次回答覆盖的包。确认后，后续包沿用原话。旧清单只有文字时不会按相似度猜测，外部操作仍需独立授权。
 
-按总控协议配置执行器和验证命令，补齐包范围及任务书所需的内容，再探活和读取下一步。[总控执行协议](SKILL.md#coordinator-execution-protocol-mode-a)
+按总控协议配置执行器和验证命令，复用既有目标、决定和验收，只按实际缺口补齐包范围、硬约束和副作用禁区，再探活和读取下一步。[总控执行协议](SKILL.md#coordinator-execution-protocol-mode-a)
 
 ```sh
 node /path/to/grow-loop/bin/grow-loop.mjs probe --routed
@@ -46,6 +62,22 @@ node /path/to/grow-loop/bin/grow-loop.mjs next
 
 进度文件写入失败不影响开发记录。复制到别处的单个 HTML 仍是静态方案。文件丢失时可用上述命令重新发布，核对最新状态可运行 `grow-loop report --brief`。
 
+配合 Grow Me 0.10.2-preview.1，缺少可改文件、风险等级或标签时，清单会显示「待补充开工信息」。AI 会先查项目，遇到需要你决定的范围或权限才问你。旧版阅读器仍显示「还没开始」，通过的人验也可能留在侧栏。用上面的阅读副本即可更新显示。
+
+## 登记人工验收
+
+包待提交、已提交或已登记外部完成时，告诉 AI 你验了哪条、结果如何。比如「W4 的 AC4 我验过了，退出后看不到报名人信息，通过」。AI 可以替你登记这句原话。
+
+```sh
+grow-loop record accept --pack W4 --check AC4 --passed --human "W4 的 AC4 我验过了，退出后看不到报名人信息，通过"
+```
+
+实测不符合预期用 `--failed`，明确受阻用 `--blocked`，还没验就留在「待人验」。每次登记一条，只能登记标为人验的项目。结果不明确时，AI 应先问清楚。登记不会触发返工、提交、推送或部署。
+
+用 `grow-loop report --brief` 查看汇总，重新运行 `grow-loop evidence` 可在「你确认」列查看结果和时间。Loop 将原话脱敏后写入本地事件记录，方案页只同步状态。命令历史可能留存参数，原话里请勿包含敏感信息。
+
+修改某条验收标准后，那条需要重验。包的交付版本发生变化，或无法确认提交与审查时内容一致时，该包先前的人验结果也需要重验。旧方案保留原文，修订后的标准通过时会标为「按修订版通过」。
+
 ## 一次推进一个包
 
 准备好执行器、验证命令和工作范围后，助手按 `next` 取当前包。以下以 P1 为例。先运行第一条命令，核对任务书、工具分工和授权范围。预演回执的 `next_command` 推荐 `run-pack` 时再运行第二条。沿用本次调用的仓库、工作区和宿主参数。
@@ -63,14 +95,16 @@ grow-loop run-pack --pack P1
 
 ### 只缺验收证据时
 
-收到 `EVIDENCE_INCOMPLETE`，先看缺少哪几项。总控复用已有实跑记录，按验收编号写清环境、版本、操作、实际结果和审查员可读的日志位置。不要重放写操作。以 P1 为例，证据文件放在工作树外。
+收到 `EVIDENCE_INCOMPLETE`，按 `details` 中的原文和原因补缺。同一有效 Git 快照下可分批登记，每项一行，如 `AC1：测试版、实测操作和观察、脱敏日志位置`。缺样本、权限或环境时写 `AC2：待补证 原因`。复用已有实测记录，不重放写操作。以 P1 为例，证据文件放在工作树外。
 
 ```sh
 grow-loop record evidence --pack P1 --note-file /path/to/evidence.md
 grow-loop next
 ```
 
-登记证据后仍须独立复核。代码变化或无法核对 Git 基线时须重新验证，先确认验证命令不会重放写操作。只有缺证时不派开发返工、不升级开发，审查次数用完后由你决定是否再复核一次。若同时发现代码缺陷，先修复并验证，再补齐证据送审。
+回执的 `recorded` 列出已补编号，`missing` 列出待补编号。补齐后仍须独立复核。快照采集报错时先排除故障再登记。工作树变化或原本没有基线时，先确认验证命令不会重放写操作再重新验证。
+
+仅缺证据不扣返工次数、不升级开发，审查次数用完后由你决定是否再复核一次。实测失败用 `grow-loop record verify --failed --summary "<失败条件和观察>"` 进入返工。返工后执行者在完成说明中逐项交齐实测记录，总控无需重复登记。
 
 ## 按名字分配角色
 
@@ -250,7 +284,7 @@ grow-loop/
 │   ├── gate.mjs              # 人工门禁
 │   ├── handoff.mjs           # 交接清单导入
 │   ├── task-builder.mjs      # 任务书生成
-│   ├── ref-scan.mjs          # 联改引用搜索
+│   ├── ref-scan.mjs          # 范围外引用参考搜索
 │   ├── scope-paths.mjs       # 路径规整与范围通配符匹配
 │   ├── probe.mjs             # 本机执行器探活
 │   ├── reviewer.mjs          # 审查实例校验和本次需求的选择复核

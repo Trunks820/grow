@@ -44,6 +44,7 @@ import {
   recordCommitOutcome,
   recordEvidence,
   recordExternalCompletion,
+  recordHumanCheck,
   recordInfraFailure,
   recordImplementOutcome,
   recordReviewOutcome,
@@ -75,7 +76,7 @@ import { buildRedactor } from '../src/redact.mjs';
 import { buildEnvironment, getVerificationCommands, recordVerificationBaseline, runVerification } from '../src/verify.mjs';
 import { executorForPhase, sessionPlan } from '../src/dispatch-policy.mjs';
 import { parseReviewReport, priorAcceptanceGaps } from '../src/review-report.mjs';
-import { acceptanceEvidenceFromNote, packAcceptance, reviewedAcceptance } from '../src/acceptance.mjs';
+import { acceptanceEvidenceFromNote, humanCheck, packAcceptance, reviewedAcceptance } from '../src/acceptance.mjs';
 import { ALLOWED_GATE_REASONS } from '../src/gate.mjs';
 import { checkExternalCommits, readGitHeadCommit, scanOutOfScopeChanges } from '../src/git-watch.mjs';
 import { packFillSteps, packNeeds, readHandoff, sameCoreIdeas } from '../src/handoff.mjs';
@@ -167,6 +168,7 @@ Usage:
   grow-loop record implement (--passed [--note-file <final.md>] | --failed | --blocked "<reason>" | --infra-error <code>) [--summary <text>] [--executor-tool <tool>] [--executor-model <model>] [--executor-effort <effort>]
   grow-loop record review --report <report.md> [--reviewer <instance>] [--executor-tool <tool>] [--executor-model <model>] [--executor-effort <effort>]
   grow-loop record external --pack <ID> --note "<what was completed outside the loop>"
+  grow-loop record accept --pack <ID> --check <AC> (--passed | --failed | --blocked) --human "<用户原话>"
   grow-loop review withdraw --finding <n> --reason "<text>" (--missing-locator | --diff-quote <file>) [--pack <ID>]
   grow-loop resume    [--decision "<text>"] [--action approve|repair|continue|retry|commit|switch_instance|expand|revert|ignore|abort] [--instance <id>]
   grow-loop evidence  [--repo <dir>] [--state-dir <dir>] [--out <path>]
@@ -857,7 +859,9 @@ async function cmdDispatch(flags, lock, ctx = loadWorkspace(flags.repo, flags['s
   if (pack.status === 'COMMITTED') throw new Error(`Pack ${packId} is already committed.`);
   if (ctx.state.loop_status === 'ABORTED') throw new Error('The loop was aborted.');
   requireHandoffPreflight(pack, packDef, ctx);
-  if (pack.evidence_pending && pack.status !== 'IMPLEMENT') return buildNextDirective(ctx, pack, packDef);
+  if (pack.evidence_pending && (pack.status !== 'IMPLEMENT' || String(flags.stage).toLowerCase() === 'review')) {
+    return buildNextDirective(ctx, pack, packDef);
+  }
   requirePackFields(pack, packDef, ctx);
 
   const stage = String(flags.stage || (pack.status === 'REVIEW' ? 'review' : 'implement')).toLowerCase();
@@ -1250,7 +1254,9 @@ function executorFlags(flags) {
 function validateRecordArgs(positionals, flags, duplicate) {
   const sub = positionals[1];
   const results = sub === 'implement' ? ['passed', 'failed', 'blocked', 'infra-error'] : ['passed', 'failed'];
+  if (sub === 'accept') results.push('blocked');
   const fields = {
+    accept: [...results, 'check', 'human'],
     implement: [...results, 'summary', 'note-file', 'run-id', 'session-id', 'executor-tool', 'executor-model', 'executor-effort'],
     verify: [...results, 'summary', 'command', 'allow-self-report'],
     evidence: ['note-file']
@@ -1262,11 +1268,12 @@ function validateRecordArgs(positionals, flags, duplicate) {
   for (const key of Object.keys(flags)) {
     if (!allowed.has(key)) throw Error('record ' + sub + ' 不支持 --' + key +
       (sub === 'implement' && key === 'report' ? '。完成说明请用 --passed --note-file <file>，审查报告请用 record review --report <file>。' : '。'));
-    if (key === 'passed' || key === 'failed' || key === 'allow-self-report') {
+    if (key === 'passed' || key === 'failed' || key === 'allow-self-report' || (sub === 'accept' && key === 'blocked')) {
       if (flags[key] !== true) throw Error('--' + key + ' 不接受参数。');
     } else requireText(flags[key], key);
   }
   if (sub === 'evidence') return requireText(flags['note-file'], 'note-file');
+  if (sub === 'accept') for (const key of ['pack', 'check', 'human']) requireText(flags[key], key);
   if (results.filter(key => key in flags).length !== 1) {
     throw Error('record ' + sub + ' 必须且只能指定一个结果：' + results.map(key => '--' + key).join('、') + '。');
   }
@@ -1275,6 +1282,11 @@ function validateRecordArgs(positionals, flags, duplicate) {
 
 function cmdRecord(sub, flags) {
   const ctx = loadWorkspace(flags.repo, flags['state-dir']);
+  if (sub === 'accept') {
+    outJson(recordHumanCheck(ctx, { packId: flags.pack, check: flags.check, human: flags.human,
+      result: flags.passed ? 'passed' : flags.failed ? 'failed' : 'blocked' }));
+    return;
+  }
   if (sub === 'evidence') {
     const markdown = readFinalReply(path.resolve(requireText(flags['note-file'], 'note-file')));
     if (!markdown) throw Error('请提供可读的验收证据文件。');
@@ -1411,7 +1423,7 @@ function cmdRecord(sub, flags) {
   }
 
   if (sub === 'lesson') throw new Error('0.3.0 起 record lesson 改成了 grow-loop lesson add，要附上人的原话（--human）。');
-  throw new Error(`Unknown record subcommand "${sub}". Use: implement | verify | evidence | review | commit | external`);
+  throw new Error(`Unknown record subcommand "${sub}". Use: implement | verify | evidence | review | commit | external | accept`);
 }
 
 async function cmdVerify(flags, ctx = loadWorkspace(flags.repo, flags['state-dir'])) {
@@ -1491,12 +1503,12 @@ async function runPack(flags, lock) {
       return stop('READY_TO_COMMIT', {
         passed_by: pack.passed_by?.kind, verify_dir: pack.last_verify?.run_dir,
         ...(pack.passed_by?.review_mode && { review_mode: pack.passed_by.review_mode }),
-        human_checks: packAcceptance(def).filter(c => c.checker === 'human').map(c => c.id)
+        human_checks: packAcceptance(def).filter(c => c.checker === 'human' && humanCheck(pack, c).result !== 'passed').map(c => c.id)
       });
     }
     if (action === 'EVIDENCE_INCOMPLETE') {
-      const { missing, details, hint } = directive;
-      return stop(action, { missing, details, hint, next_command });
+      const { recorded, missing, details, hint } = directive;
+      return stop(action, { recorded, missing, details, hint, next_command });
     }
     if (!['IMPLEMENT', 'VERIFY', 'REVIEW'].includes(action)) return stop(action, { question, next_command });
     if (def.external_effects?.length && action !== 'REVIEW') {
@@ -1545,7 +1557,7 @@ async function runPack(flags, lock) {
           delete pack.prepared_run;
           saveState(stateDir, ctx.state);
           const request = buildNextDirective(ctx, pack, def);
-          return stop(request.action, { missing, details: request.details, hint: request.hint, next_command: request.next_command });
+          return stop(request.action, { recorded: request.recorded, missing, details: request.details, hint: request.hint, next_command: request.next_command });
         }
       }
       if (action === 'REVIEW' && (config.executors?.[instance]?.kind ?? 'self') === 'self') {
@@ -1579,8 +1591,8 @@ async function runPack(flags, lock) {
       return stop('CHECK_DISPATCH', { outcome, status: receipt.result?.status, error: receipt.result?.infra_error });
     }
     if (outcome === 'evidence_incomplete') {
-      const { missing, details, hint, next_command } = receipt.transition;
-      return stop('EVIDENCE_INCOMPLETE', { missing, details, hint, next_command });
+      const { recorded, missing, details, hint, next_command } = receipt.transition;
+      return stop('EVIDENCE_INCOMPLETE', { recorded, missing, details, hint, next_command });
     }
     if (outcome === 'review_report_invalid') {
       const { errors, report_path, recovery } = receipt.transition;

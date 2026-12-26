@@ -1,7 +1,25 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 export const ACCEPTANCE_RESULTS = ['pass', 'fail', 'no_evidence'];
+
+export const humanLabels = { human: '待人验', passed: '通过', failed: '没通过', blocked: '受阻', stale: '要重验' };
+
+// Only the package's recorded delivery matters. Another package advancing HEAD
+// or a wording change to a different criterion does not invalidate this one.
+export function humanVersion(pack, criterion) {
+  const delivery = pack.commit?.sha ?? pack.completed_externally?.at ?? pack.reviewed_tree ?? pack.last_verify?.at;
+  return createHash('sha256').update(JSON.stringify([criterion, delivery, pack.last_run_id])).digest('hex');
+}
+
+export function humanCheck(pack, criterion) {
+  const record = pack?.human_checks?.find(item => item.id === criterion.id);
+  if (!record) return { result: 'human' };
+  const current = !record.superseded && ['READY_TO_COMMIT', 'COMMITTED'].includes(pack.status)
+    && record.version === humanVersion(pack, criterion);
+  return current ? record : { result: 'stale' };
+}
 
 const EVIDENCE_LABELS = { output: '命令输出', screenshot: '截图', log: '日志片段', file: '文件' };
 
