@@ -209,7 +209,7 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const hasModernDecisions =
     chapters.some(({ part }) => hasHtmlDecisionContract(part?.html ?? '')) ||
     Boolean(tree?.nodes?.some(n => n.rephrases));
-  const attrs = ` data-source-session="${escape(status.source.session_id)}" data-source-revision="${status.source.revision}" data-source-digest="${escape(status.source.digest)}" data-source-job="${escape(status.job_id)}"${hasModernDecisions ? ' data-decision-contract="v2"' : ''}${preview ? ' data-generating="true"' : ''}`;
+  const attrs = ` data-source-session="${escape(status.source.session_id)}" data-source-revision="${status.source.revision}" data-source-digest="${escape(status.source.digest)}" data-source-job="${escape(status.job_id)}" data-handoff-format="2"${hasModernDecisions ? ' data-decision-contract="v2"' : ''}${preview ? ' data-generating="true"' : ''}`;
   html = html.replace('<main data-task-record', '<main' + attrs + ' data-task-record');
   if (preview) {
     // Pending references are visibly pending anchors, never pretend requirement/acceptance entries.
