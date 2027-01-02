@@ -889,7 +889,18 @@ async function cmdDispatch(flags, lock, ctx = loadWorkspace(flags.repo, flags['s
   const { problem: reviewer, review_mode } = readOnly ? reviewerAssessment(ctx, pack, instanceId) : {};
   const reviewMeta = review_mode ? { review_mode } : {};
   if (reviewer && flags.instance) throw new Error(reviewer);
+  if (readOnly) {
+    if (pack.review_changed_questions && pack.status !== 'REVIEW') {
+      throw new Error('需求问题已变化，请先完成重新验证。');
+    }
+    if (!flags['dry-run'] && pack.status !== 'REVIEW') {
+      throw new Error(`Pack ${pack.id} is not awaiting review (status: ${pack.status}). Check "grow-loop next" before dispatching a review.`);
+    }
+  }
   if (reviewer) {
+    if (pack.status !== 'REVIEW') {
+      throw new Error(`Pack ${pack.id} is not awaiting review (status: ${pack.status}). Check "grow-loop next" before dispatching a review.`);
+    }
     // A configured reviewer that does not qualify stops before anything runs; nothing is charged.
     const paused = pauseForReviewer(ctx, pack, instanceId, reviewer);
     return { ...buildNextDirective(ctx, pack, packDef), transition: paused };

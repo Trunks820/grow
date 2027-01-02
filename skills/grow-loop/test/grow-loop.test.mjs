@@ -7314,3 +7314,249 @@ test('codex lists the models of its own picker, most recommended first, without 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('dispatch --stage review blocks before running reviewer when re-verification is required or status is not REVIEW', () => {
+  const { repoDir, ctx } = setupCtx([
+    {
+      id: 'W1',
+      scope_files: ['src/app.mjs'],
+      acceptance_criteria: ['AC1 · app works'],
+      acceptance_details: [{ id: 'AC1', evidence: ['output'], checker: 'ai' }]
+    }
+  ]);
+  const extraDir = makeTempDir('grow-loop-rev-guard-');
+  try {
+    const cli = (...args) => runCli(args, repoDir);
+    const fail = (...args) => runCliFailure(args, repoDir);
+    const git = (...args) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8' });
+    git('init');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), '.loop/\n');
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const v = 0;\n');
+    git('add', '.gitignore', 'src/app.mjs');
+    git('commit', '-m', 'init');
+
+    const paths = ctx.paths;
+    const config = readJsonSafe(paths.configPath);
+    const marker = path.join(extraDir, 'reviewer-ran.txt');
+    const mockReviewer = path.join(extraDir, 'mock-reviewer.mjs');
+    fs.writeFileSync(mockReviewer, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'ran');\n`);
+    config.executors.mock_rev = {
+      kind: 'custom-cmd',
+      executable: process.execPath,
+      model: 'mock-reviewer-1',
+      args: [mockReviewer]
+    };
+    config.routing.reviewer = 'mock_rev';
+    writeJsonAtomic(paths.configPath, config);
+
+    cli('next');
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const v = 1;\n');
+    // Even if the default configured reviewer is invalid ("self"), dispatching review before VERIFY
+    // must NOT pause into REVIEWER_INVALID (which would set resume_status: 'REVIEW' and bypass VERIFY).
+    config.routing.reviewer = 'self';
+    writeJsonAtomic(paths.configPath, config);
+    assert.match(fail('dispatch', '--stage', 'review', '--dry-run').stderr, /not awaiting review/i);
+    assert.match(fail('dispatch', '--stage', 'review').stderr, /not awaiting review/i);
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.status, 'IMPLEMENT');
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.gate, null);
+
+    // Supply a complete completion note (covering AC1) so evidenceAfterVerification() is false,
+    // proving recordVerifyResult still captures evidence_tree unconditionally.
+    const implNote = path.join(extraDir, 'impl-note.md');
+    fs.writeFileSync(implNote, '## 原因\n更新版本\n## 怎么解决的\n改 app.mjs\n## 怎么验证的\nAC1：实测输出 1\n');
+    cli('record', 'implement', '--passed', '--note-file', implNote, '--summary', 'done');
+    // Still in VERIFY with invalid default reviewer: both --dry-run and live review must be rejected without pausing.
+    assert.match(fail('dispatch', '--stage', 'review', '--dry-run').stderr, /not awaiting review/i);
+    assert.match(fail('dispatch', '--stage', 'review').stderr, /not awaiting review/i);
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.status, 'VERIFY');
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.gate, null);
+
+    config.routing.reviewer = 'mock_rev';
+    writeJsonAtomic(paths.configPath, config);
+    // Cannot run live review while in VERIFY even with a valid reviewer.
+    assert.match(fail('dispatch', '--stage', 'review').stderr, /not awaiting review/i);
+    assert.equal(fs.existsSync(marker), false);
+
+    // Passing verify captures evidence_tree even when completion_note already covers all ACs;
+    // recording supplementary evidence on the unchanged tree stays in REVIEW (M3).
+    const verified = cli('record', 'verify', '--passed', '--allow-self-report', '--summary', 'ok');
+    assert.equal(verified.outcome, 'ready_for_review');
+    assert.ok(readJsonSafe(paths.statePath).packs.W1.evidence_tree);
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.evidence_pending, undefined);
+    const noteFile = path.join(extraDir, 'ev.txt');
+    fs.writeFileSync(noteFile, 'AC1：补充运行自测并核对输出\n');
+    const unchanged = cli('record', 'evidence', '--note-file', noteFile);
+    assert.equal(unchanged.outcome, 'ready_for_review');
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.status, 'REVIEW');
+
+    // Mutating the tree before another record evidence forces re-verification and
+    // blocks both --dry-run and live review dispatch before the reviewer runs.
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const v = 2;\n');
+    const changed = cli('record', 'evidence', '--note-file', noteFile);
+    assert.equal(changed.outcome, 'reverify_required');
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.status, 'VERIFY');
+    // Clear evidence_pending to isolate the review_changed_questions guard in cmdDispatch.
+    const st = readJsonSafe(paths.statePath);
+    delete st.packs.W1.evidence_pending;
+    writeJsonAtomic(paths.statePath, st);
+    assert.match(fail('dispatch', '--stage', 'review', '--dry-run').stderr, /需求问题已变化/);
+    assert.match(fail('dispatch', '--stage', 'review').stderr, /需求问题已变化/);
+    assert.equal(fs.existsSync(marker), false);
+
+    // Real state transition back through IMPLEMENT -> VERIFY -> REVIEW without any evidence_note:
+    // mutating a tracked file after verify must still block record review (M1).
+    cli('record', 'verify', '--failed', '--allow-self-report', '--summary', 'reimpl');
+    cli('record', 'implement', '--passed', '--note-file', implNote, '--summary', 'done2');
+    const verified2 = cli('record', 'verify', '--passed', '--allow-self-report', '--summary', 'ok2');
+    assert.equal(verified2.outcome, 'ready_for_review');
+    assert.ok(readJsonSafe(paths.statePath).packs.W1.evidence_tree);
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.evidence_note, undefined);
+    fs.writeFileSync(path.join(repoDir, 'src', 'app.mjs'), 'export const v = 3;\n');
+    const staleReview = cli(...reviewArgs('pass', [], 'mock_rev', [{ id: 'AC1', result: 'pass', evidence: 'ok' }]));
+    assert.equal(staleReview.outcome, 'reverify_required');
+    assert.equal(readJsonSafe(paths.statePath).packs.W1.status, 'VERIFY');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(extraDir, { recursive: true, force: true });
+  }
+});
+
+test('R1/R2/R4/R7: external commit approval rejects dirty worktree and moved HEAD, human-only packs never deadlock, legacy --verdict blocks unverified review, and in-repo review.md is symmetric', () => {
+  // Part A: R1 + R7 (Git repo with AI acceptance criterion)
+  {
+    const { repoDir, ctx } = setupCtx([
+      {
+        id: 'W',
+        scope_files: ['app.js'],
+        acceptance_criteria: ['AC1 · 运行通过'],
+        acceptance_details: [{ id: 'AC1', evidence: ['output'], checker: 'ai' }]
+      }
+    ], { verification: { commands: [shellQuote(process.execPath) + ' --check app.js'] } });
+    const cli = (...args) => runCli(args, repoDir);
+    const fail = (...args) => runCliFailure(args, repoDir);
+    const reportInRepo = path.join(repoDir, 'review.md');
+    const extraDir = makeTempDir('grow-loop-r7-');
+    try {
+      fixtureGit(repoDir, 'init', '-b', 'main');
+      fs.writeFileSync(path.join(repoDir, 'app.js'), 'const n = 1;\n');
+      const initCommit = fixtureCommit(repoDir, 'init', 'app.js');
+      cli('next');
+      const implNote = path.join(extraDir, 'impl.md');
+      fs.writeFileSync(implNote, '## 原因\n改值\n## 怎么解决的\n改 app.js\n## 怎么验证的\nAC1：输出 ok\n');
+      fs.writeFileSync(path.join(repoDir, 'app.js'), 'const n = 2;\n');
+      // R7 Scenario A: untracked review.md already exists BEFORE verify, then overwritten before record review.
+      cli('record', 'implement', '--passed', '--note-file', implNote);
+      fs.writeFileSync(reportInRepo, 'stale draft\n');
+      assert.equal(cli('verify').passed, true);
+      // R7 Scenario B: first review reports no_evidence using in-repo review.md, then record evidence stays in REVIEW!
+      fs.writeFileSync(reportInRepo, reviewMarkdown('fail', [], [{ id: 'AC1', result: 'no_evidence', note: '缺日志' }]));
+      assert.equal(cli('record', 'review', '--report', reportInRepo, '--reviewer', 'reviewer-cli').outcome, 'evidence_incomplete');
+      const evFile = path.join(extraDir, 'ev.md');
+      fs.writeFileSync(evFile, 'AC1：实跑输出 ok，日志见 out/1.log\n');
+      assert.equal(cli('record', 'evidence', '--note-file', evFile).outcome, 'ready_for_review');
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.W.status, 'REVIEW');
+
+      // Reset to clean state without evidence_note to test R1 (EXTERNAL_COMMIT approval).
+      fs.unlinkSync(reportInRepo);
+      cli('record', 'verify', '--failed', '--allow-self-report', '--summary', 'retest');
+      cli('record', 'implement', '--passed', '--note-file', implNote);
+      assert.equal(cli('verify').passed, true);
+      const verifiedTreeBeforeExt = readJsonSafe(ctx.paths.statePath).packs.W.evidence_tree;
+
+      // External commit B touches app.js -> triggers EXTERNAL_COMMIT gate.
+      fs.writeFileSync(path.join(repoDir, 'app.js'), 'const n = 3;\n');
+      const commitB = fixtureCommit(repoDir, 'external B', 'app.js');
+      const gate1 = cli('dispatch', '--stage', 'review');
+      assert.equal(gate1.action, 'PAUSE_FOR_HUMAN');
+      assert.equal(gate1.gate.reason, 'EXTERNAL_COMMIT');
+
+      // R1a: HEAD moves again to B2 while paused -> approving stale B must fail and refresh the gate!
+      fs.writeFileSync(path.join(repoDir, 'app.js'), 'const n = 4;\n');
+      const commitB2 = fixtureCommit(repoDir, 'external B2', 'app.js');
+      assert.match(
+        fail('answer', '--question', gate1.question.id, '--option', 'approve', '--text', '只看了 B').stderr,
+        /Git HEAD 在暂停期间又发生了变化/
+      );
+      const refreshed = cli('next');
+      assert.equal(refreshed.action, 'PAUSE_FOR_HUMAN');
+      assert.equal(refreshed.gate.head, commitB2);
+
+      // R1c: Moving HEAD to a non-conflicting side branch while paused must NEVER overwrite gate.head with stale commit details!
+      fixtureGit(repoDir, 'checkout', '-b', 'side-branch', initCommit);
+      fs.writeFileSync(path.join(repoDir, 'unrelated.txt'), 'side\n');
+      const sideCommit = fixtureCommit(repoDir, 'unrelated side commit', 'unrelated.txt');
+      assert.match(
+        fail('answer', '--question', refreshed.question.id, '--option', 'approve', '--text', '误批旁路').stderr,
+        /原门禁已保留/
+      );
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.W.gate.head, commitB2);
+      assert.notEqual(readJsonSafe(ctx.paths.statePath).packs.W.gate.head, sideCommit);
+      fixtureGit(repoDir, 'checkout', 'main');
+
+      // R1b: Uncommitted edit C appears while paused -> approving B2 must NOT bless C as verified!
+      fs.writeFileSync(path.join(repoDir, 'app.js'), 'const n = 999;\n');
+      assert.equal(
+        cli('answer', '--question', refreshed.question.id, '--option', 'approve', '--text', '核对过 B2').status,
+        'REVIEW'
+      );
+      // evidence_tree stays at verified A; approved_review_tree records committed B2, not dirty B2+C.
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.W.evidence_tree, verifiedTreeBeforeExt);
+      assert.ok(readJsonSafe(ctx.paths.statePath).packs.W.resolved_gates.EXTERNAL_COMMIT.approved_review_tree);
+      assert.notEqual(commitB, commitB2);
+      const reviewDirty = cli(...reviewArgs('pass', [], 'reviewer-cli', [{ id: 'AC1', result: 'pass', evidence: 'ok' }]));
+      assert.equal(reviewDirty.outcome, 'reverify_required');
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.W.status, 'VERIFY');
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+      fs.rmSync(extraDir, { recursive: true, force: true });
+    }
+  }
+
+  // Part B: R2 + R4 (Human-only acceptance pack, including truncated/ellipsis completion note)
+  {
+    const { repoDir, ctx } = setupCtx([
+      {
+        id: 'H',
+        scope_files: ['ui.txt'],
+        acceptance_criteria: ['AC1 · 人工目视确认界面'],
+        acceptance_details: [{ id: 'AC1', evidence: ['screenshot'], checker: 'human' }]
+      }
+    ]);
+    const cli = (...args) => runCli(args, repoDir);
+    const fail = (...args) => runCliFailure(args, repoDir);
+    const extraDir = makeTempDir('grow-loop-r2-');
+    try {
+      fixtureGit(repoDir, 'init');
+      fs.writeFileSync(path.join(repoDir, 'ui.txt'), 'v1\n');
+      fixtureCommit(repoDir, 'init', 'ui.txt');
+      cli('next');
+      fs.writeFileSync(path.join(repoDir, 'ui.txt'), 'v2\n');
+      const humanNote = path.join(extraDir, 'human-note.md');
+      // Ellipsis triggers criterion_evidence extraction in completionRecord(); human AC must NOT enter evidence_pending!
+      fs.writeFileSync(humanNote, '## 原因\n调界面\n## 怎么解决的\n改 ui.txt\n## 怎么验证的\nAC1：待补证 等现场用户目视确认…\n');
+      cli('record', 'implement', '--passed', '--note-file', humanNote);
+      // R4: Legacy --verdict pass while in VERIFY must be rejected even on a human-only pack!
+      assert.match(fail('record', 'review', '--reviewer', 'reviewer-cli', '--verdict', 'pass').stderr, /no longer awaiting this review/i);
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.H.status, 'VERIFY');
+
+      // R2: Pass verify (even with human criterion_evidence saying 待补证) -> stays ready_for_review, no deadlock!
+      assert.equal(cli('record', 'verify', '--passed', '--allow-self-report').outcome, 'ready_for_review');
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.H.evidence_pending, undefined);
+      fs.writeFileSync(path.join(repoDir, 'ui.txt'), 'v3\n');
+      assert.equal(cli('record', 'review', '--reviewer', 'reviewer-cli', '--verdict', 'pass').outcome, 'reverify_required');
+      const afterReverify = readJsonSafe(ctx.paths.statePath).packs.H;
+      assert.equal(afterReverify.status, 'VERIFY');
+      assert.equal(afterReverify.evidence_pending, undefined);
+      // Re-verifying a human-only pack returns ready_for_review (not a stuck evidence_incomplete loop) and closes normally.
+      assert.equal(cli('record', 'verify', '--passed', '--allow-self-report').outcome, 'ready_for_review');
+      assert.equal(cli('record', 'review', '--reviewer', 'reviewer-cli', '--verdict', 'pass').outcome, 'review_passed');
+      assert.equal(readJsonSafe(ctx.paths.statePath).packs.H.status, 'READY_TO_COMMIT');
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true });
+      fs.rmSync(extraDir, { recursive: true, force: true });
+    }
+  }
+});

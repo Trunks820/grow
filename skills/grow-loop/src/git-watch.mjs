@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, rmSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { ALLOWED_GATE_REASONS, createGate } from './gate.mjs';
 import { isLessonPath } from './lesson-cards.mjs';
@@ -45,18 +46,29 @@ function gitWithIndex(cwd, args, indexFile, allowNonGit = false) {
  * real index and the worktree stay untouched. Line endings and filters apply exactly as in a commit.
  */
 export function snapshotReviewedTree(repoDir, scratchDir, plans, gitExpected = false) {
-  const indexFile = path.resolve(scratchDir, `review-index-${process.pid}-${Date.now()}`);
   const realIndex = gitWithIndex(repoDir, ['rev-parse', '--path-format=absolute', '--git-path', 'index'],
     process.env.GIT_INDEX_FILE, !gitExpected)?.trim();
   if (!realIndex) return null;
+  let tempDir = null;
   try {
+    tempDir = mkdtempSync(path.join(os.tmpdir(), 'grow-loop-index-'));
+    const indexFile = path.join(tempDir, 'index');
     // Starting from the real index keeps files staged on purpose, even ignored ones; a new repository has none.
     if (lstatSync(realIndex, { throwIfNoEntry: false })) copyFileSync(realIndex, indexFile);
     const progress = progressFiles(repoDir, plans).map(file => ':(literal)' + file);
     const untracked = progress.length ? gitWithIndex(repoDir, ['ls-files', '--others', '-z', '--', ...progress], indexFile) : '';
-    const exclude = gitPaths(untracked).map(file => ':(exclude,literal)' + file);
+    const excludeSet = new Set(gitPaths(untracked).map(file => ':(exclude,literal)' + file));
+    const resolveReal = (dir) => {
+      try { return realpathSync(dir); } catch { return path.resolve(dir); }
+    };
+    const repoReal = resolveReal(repoDir);
+    const relScratch = path.relative(repoReal, resolveReal(scratchDir)).replaceAll('\\', '/');
+    if (relScratch && !relScratch.startsWith('..') && !path.isAbsolute(relScratch)) {
+      const untrackedScratch = gitWithIndex(repoDir, ['ls-files', '--others', '--exclude-standard', '-z', '--', ':(literal)' + relScratch], indexFile);
+      if (gitPaths(untrackedScratch).length) excludeSet.add(':(exclude,literal)' + relScratch);
+    }
     // Remove unstaged deletions from the scratch index before renormalizing its remaining entries.
-    gitWithIndex(repoDir, ['add', '-A', '--', '.', ...exclude], indexFile);
+    gitWithIndex(repoDir, ['add', '-A', '--', '.', ...excludeSet], indexFile);
     // The copied index keeps the real one's file times, which can match a same-size edit made in the
     // same second; rehashing every tracked file keeps such an edit from looking unchanged.
     gitWithIndex(repoDir, ['add', '--renormalize', '--', '.'], indexFile);
@@ -67,8 +79,10 @@ export function snapshotReviewedTree(repoDir, scratchDir, plans, gitExpected = f
     if (!error.code) throw error;
     throw Error(`Git 快照采集失败（临时索引，${error.code}）。请排除故障后重试登记。`);
   } finally {
-    try { rmSync(indexFile, { force: true }); }
-    catch (error) { throw Error(`Git 快照临时索引清理失败（${error.code}）。请检查文件占用后重试登记。`); }
+    if (tempDir) {
+      try { rmSync(tempDir, { recursive: true, force: true }); }
+      catch (error) { throw Error(`Git 快照临时索引清理失败（${error.code}）。请检查文件占用后重试登记。`); }
+    }
   }
 }
 
@@ -356,6 +370,35 @@ export function scanOutOfScopeChanges(ctx, pack, packDef) {
       ...(artifacts.length && describeStrayArtifacts(ctx, pack, artifacts, false))
     }
   };
+}
+
+export function readCommitTree(repoDir, sha) {
+  const tree = git(repoDir, ['rev-parse', '--verify', '--end-of-options', sha + '^{tree}'])?.trim();
+  return tree && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) ? tree : null;
+}
+
+// Verify that the reviewed tree matches the expected verified/approved baseline.
+// Only an untracked, unignored, out-of-scope review report file passed via --report may differ.
+export function treeMatchesExpectation(ctx, pack, packDef, expectedTree, actualTree, allowedReportPath = null) {
+  if (!expectedTree) return true;
+  if (!actualTree) return false;
+  if (expectedTree === actualTree) return true;
+  if (!allowedReportPath) return false;
+  const repoDir = ctx.state.repo_dir;
+  const resolveReal = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+  const relReport = path.relative(resolveReal(repoDir), resolveReal(allowedReportPath)).replaceAll('\\', '/');
+  if (!relReport || relReport.startsWith('..') || path.isAbsolute(relReport)) return false;
+  const scope = scopeFiles(repoDir, packDef, pack);
+  if (scope.has(relReport)) return false;
+  const trackedInIndex = git(repoDir, ['ls-files', '-z', '--', ':(literal)' + relReport]);
+  if (trackedInIndex === null || gitPaths(trackedInIndex).length > 0) return false;
+  if (git(repoDir, ['rev-parse', '--verify', '--quiet', 'HEAD:' + relReport]) !== null) return false;
+  const untracked = git(repoDir, ['ls-files', '--others', '--exclude-standard', '-z', '--', ':(literal)' + relReport]);
+  if (!untracked || !gitPaths(untracked).includes(relReport)) return false;
+  const diff = git(repoDir, ['diff', '--name-only', '-z', '--no-renames', expectedTree, actualTree, '--']);
+  if (diff === null) return false;
+  const changed = gitPaths(diff);
+  return changed.length > 0 && changed.every((file) => file === relReport);
 }
 
 // Files in the commit or in the package's scope whose committed content is not what the reviewer saw:

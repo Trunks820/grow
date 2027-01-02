@@ -469,9 +469,12 @@ function readDecision(entry) {
   const choices = entry._text.choice.map(parts => normalizeTaskSpace(parts.join('')));
   const answer = entry._text.answer.join('');
   const followup = text(entry, 'followup');
+  const decision = entry['data-origin'] === 'premise'
+    ? ['开场前提（开场前已定）：' + answer, followup].filter(Boolean).join('\n')
+    : decisionText(choices, answer, followup);
   return {
     question: text(entry, 'question'),
-    decision: decisionText(choices, answer, followup),
+    decision,
     choices,
     answer,
     followup,
@@ -754,9 +757,22 @@ function formatCriterionV2(entry, index) {
   return lines.join('\n');
 }
 
-function manifestPacks(work, questions, decisions, index, errors, warnings, handoffFormat = 1) {
-  const scopes = handoffScopes(work, index, errors);
-  const structured = handoffFormat >= 2;
+function checkEntryReferences(entry, index, errors) {
+  const name = entry.id || '(missing id)';
+  for (const [relation, kinds] of relations) {
+    for (const ref of refs(entry, relation)) {
+      if (!index.has(ref)) errors.push(`${name}: missing reference ${ref}`);
+      else if (!kinds.has(kind(index.get(ref))))
+        errors.push(`${name}: wrong reference type ${ref}`);
+    }
+  }
+}
+
+function checkReferences(entries, index, errors) {
+  for (const entry of entries) checkEntryReferences(entry, index, errors);
+}
+
+function collectRetired(index, scopes, errors, warnings) {
   // Preserve the frozen interview. Only explicit, sourced revisions retire answers.
   const retired = new Set([...index.values()].flatMap(entry => refs(entry, 'replaces')));
   for (const entry of index.values()) {
@@ -766,10 +782,24 @@ function manifestPacks(work, questions, decisions, index, errors, warnings, hand
       errors.push(entry.id + ' 替换旧决定须在需求或约束上写清现行规则，用 data-sources 引用新决定。');
     if (old.length && ![...scopes.values()].some(s => s.requirements.has(entry.id) || s.constraints.has(entry.id)))
       errors.push(entry.id + ' 现行规则未关联开发任务，无法替换旧决定。');
-    if (kind(entry) === 'idea') continue; // Frozen provenance, not a package instruction.
+    if (kind(entry) === 'idea') {
+      for (const id of refs(entry, 'sources')) {
+        if (retired.has(id)) {
+          warnings.push(`核心想法 ${entry.id} 仍引用已被替换的旧决定 ${id}，请核对核心想法与现行规则是否一致。`);
+        }
+      }
+      continue; // Frozen provenance, not a package instruction.
+    }
     for (const id of [...refs(entry, 'sources'), ...refs(entry, 'decisions')])
       if (retired.has(id)) errors.push(entry.id + ' 仍引用历史决定 ' + id + '，请改用现行决定。');
   }
+  return retired;
+}
+
+function manifestPacks(work, questions, decisions, index, errors, warnings, handoffFormat = 1) {
+  const scopes = handoffScopes(work, index, errors);
+  const structured = handoffFormat >= 2;
+  const retired = collectRetired(index, scopes, errors, warnings);
   const assigned = new Set();
   const decided = new Set();
   const omittedGlobalSources = new Set();
@@ -870,9 +900,17 @@ function manifestPacks(work, questions, decisions, index, errors, warnings, hand
   if (omittedGlobalSources.size) {
     warnings.push(`全局约束自动继承时未向未显式引用的工作包展开来源决定（${[...omittedGlobalSources].join('、')}）；请核对相关全局约束正文已写清关键口径，必要时在对应工作包显式引用。`);
   }
+  const unlinkedPremises = [];
   for (const id of decisions.keys())
-    if (!decided.has(id) && !retired.has(id) && !omittedGlobalSources.has(id))
-      warnings.push(id + ' 未关联任务，仅保留在访谈。影响业务时请补 data-sources 或 data-decisions。');
+    if (!decided.has(id) && !retired.has(id) && !omittedGlobalSources.has(id)) {
+      if (index.get(id)?.['data-origin'] === 'premise')
+        unlinkedPremises.push(id);
+      else
+        warnings.push(id + ' 未关联任务，仅保留在访谈。影响业务时请补 data-sources 或 data-decisions。');
+    }
+  if (unlinkedPremises.length) {
+    errors.push(`开场前已定前提未关联开发项或约束：${unlinkedPremises.join('、')}。请在对应需求、约束、验收上加 data-sources，或在工作包上加 data-decisions（若已在访谈中改口，请用 data-replaces 替换）。`);
+  }
   const packs = packRecords.map(({ pack, decisionIds }) => {
     pack.decisions = decisionIds.map(ref => publicDecision(decisions.get(ref)));
     // Plans without confirmed answers keep the shared ai-dev-workflow pack shape.
@@ -892,6 +930,7 @@ export function validateTask(
     requiredDecisionIds = null,
     requiredSourceNodes = null,
     decisionsOnly = false,
+    checkPremiseLinks = false,
     userWords = []
   } = {}
 ) {
@@ -922,13 +961,7 @@ export function validateTask(
       }
       if (Object.hasOwn(entry, 'data-superseded-by') && kind(entry) !== 'decision')
         errors.push(`${name}: data-superseded-by requires a decision`);
-      for (const [relation, kinds] of relations) {
-        for (const ref of refs(entry, relation)) {
-          if (!index.has(ref)) errors.push(`${name}: missing reference ${ref}`);
-          else if (!kinds.has(kind(index.get(ref))))
-            errors.push(`${name}: wrong reference type ${ref}`);
-        }
-      }
+      checkEntryReferences(entry, index, errors);
       if (kind(entry) === 'setup' && !text(entry, 'body')) errors.push(name + ' 缺少验收准备说明');
       if (kind(entry) === 'criterion') {
         if (!refs(entry, 'requirements').length) errors.push(`${name}: missing requirement source`);
@@ -989,6 +1022,39 @@ export function validateTask(
     }
   }
   if (decisionsOnly) {
+    if (checkPremiseLinks && !errors.length) {
+      checkReferences(entries, index, errors);
+      const workItems = entries.filter(entry => workKinds.has(kind(entry)));
+      const premiseEntries = [...decisions.keys()].filter(id => index.get(id)?.['data-origin'] === 'premise');
+      if (!errors.length && premiseEntries.length) {
+        if (!workItems.length) {
+          errors.push('文档缺少有效开发项（work/phase），无法验证开场前已定前提的关联。');
+        } else {
+          const scopes = handoffScopes(workItems, index, errors);
+          if (!errors.length) {
+            const retired = collectRetired(index, scopes, errors, warnings);
+            const linked = new Set();
+            const markLinked = ref => {
+              if (linked.has(ref) || !decisions.has(ref) || retired.has(ref)) return;
+              linked.add(ref);
+              for (const nextRef of refs(index.get(ref), 'superseded-by')) markLinked(nextRef);
+            };
+            for (const item of workItems) {
+              const scope = scopes.get(item.id);
+              for (const ref of refs(item, 'decisions')) markLinked(ref);
+              for (const id of [...scope.requirements, ...scope.constraints, ...scope.criteria]) {
+                const entry = index.get(id);
+                if (entry) for (const ref of refs(entry, 'sources')) markLinked(ref);
+              }
+            }
+            const unlinked = premiseEntries.filter(id => !linked.has(id) && !retired.has(id));
+            if (unlinked.length) {
+              errors.push(`开场前已定前提未关联开发项或约束：${unlinked.join('、')}。请在对应需求、约束、验收上加 data-sources，或在工作包上加 data-decisions（若已在访谈中改口，请用 data-replaces 替换）。`);
+            }
+          }
+        }
+      }
+    }
     return { valid: !errors.length, errors: [...new Set(errors)] };
   }
   for (const anchor of anchors) {

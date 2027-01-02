@@ -6,7 +6,7 @@ import{mkdtempSync,writeFileSync,readFileSync,mkdirSync,rmSync,realpathSync,exis
 import { EOL, tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import{createServer}from'node:net';import{fingerprint}from'../scripts/document.mjs';import{chapters}from'../assets/topics.mjs';
+import{createServer}from'node:net';import{fingerprint,validateDocument}from'../scripts/document.mjs';import{chapters}from'../assets/topics.mjs';
 import { readTaskText } from '../scripts/read-task.mjs';
 import { validateTask } from '../scripts/validate-task.mjs';
 import { decisionId, renderChapter } from '../scripts/render-chapter.mjs';
@@ -794,4 +794,109 @@ test('an unanswered core-ideas question marks the ideas as not seen instead of h
   // The card opens the design view in either quoting, and the transcript says what the empty answer means.
   assert.ok(page.indexOf("data-kind='ideas'") < page.indexOf('class="chapter"'));
   assert.match(page, /核心想法：我归纳了 3 条，改哪条直接写，没意见回「行」。<\/span> <span class="question-origin">没答，核心想法标了没看过<\/span>/);
+});
+
+test('frozen pre-interview premises render as verifiable decisions, block unlinked handoff, and flow into manifest and core ideas', async t => {
+  const s = handoffFixture(t, tree => {
+    tree.premises = [
+      { id: 'readonly_db', title: '绝不改写真机库', detail: '只读副本核对，不触碰真实数据库' },
+      { id: 'keep_ui', title: '本轮不改左栏大界面' }
+    ];
+    tree.core_ideas = {
+      proposed: [{ id: 'I1', title: '守住只读边界', reason: '保护真机数据安全', sources: ['readonly_db'] }],
+      confirmed: true,
+      items: [{ id: 'I1', title: '守住只读边界', reason: '保护真机数据安全', sources: ['readonly_db'] }]
+    };
+  });
+  for (const { id, title } of s.status.source.chapters) {
+    const part = renderChapter(s.status, s.frozen, id, '<p>章节说明</p>');
+    s.put('chapter-' + id, 'chapter', part.html, { chapter_id: id, title, deferred_questions: part.deferred_questions });
+  }
+
+  // Missing link for premise-readonly_db and premise-keep_ui must fail final handoff validation!
+  await assert.rejects(s.assemble(), /开场前已定前提未关联开发项或约束：premise-readonly_db、premise-keep_ui/);
+
+  // Hand-written premises card is rejected when frozen premises exist.
+  s.put('design', 'design', `<section data-premises-record="v2"></section><p data-kind="requirement" id="R1">报名后发送通知</p>`);
+  await assert.rejects(s.assemble(), /开场前提由冻结记录生成/);
+
+  // Link premise-readonly_db on a global constraint and premise-keep_ui on the work package (or requirement).
+  s.put('design', 'design', `
+    <p data-kind="constraint" id="C1" data-global="true" data-sources="premise-readonly_db">任何回放与抽样只能读取只读副本，严禁写原库。</p>
+    <p data-kind="requirement" id="R1" data-sources="premise-keep_ui">报名后发送通知，且本轮不改左栏大界面</p>
+    <ul><li data-kind="question" id="Q1">谁维护<strong>通知模板</strong>？</li><li data-kind="question" id="Q2">谁确认交付日期？</li></ul>`);
+  await s.assemble();
+
+  const page = readFileSync(s.file, 'utf8');
+  const manifest = JSON.parse(readFileSync(s.manifest, 'utf8'));
+  assert.match(page, /id="pre-interview-premises"[^>]*data-premises-record="v2"/);
+  assert.match(page, /id="premise-readonly_db"[^>]*data-kind="decision" data-origin="premise"/);
+  assert.match(page, /id="premise-keep_ui"[^>]*data-kind="decision" data-origin="premise"/);
+  assert.deepEqual(manifest.core_ideas.items[0].sources, ['premise-readonly_db']);
+  assert.ok(manifest.packs[0].preserve_behaviors.some(b => b.includes('C1 · 任何回放与抽样只能读取只读副本')));
+  const keepUiDecision = manifest.packs[0].decisions.find(d => d.question === '开场前已定前提');
+  assert.ok(keepUiDecision);
+  assert.equal(keepUiDecision.decision, '开场前提（开场前已定）：本轮不改左栏大界面');
+  assert.doesNotMatch(keepUiDecision.decision, /^你的原话：/);
+
+  // Bypass 1 closed: even without data-handoff-format="2" on --existing, unlinked premises still fail!
+  const downgradedUnlinked = page
+    .replace(' data-handoff-format="2"', '')
+    .replace(' data-sources="premise-keep_ui"', '');
+  writeFileSync(s.file, downgradedUnlinked);
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提未关联开发项或约束：premise-keep_ui/);
+  // Bypass 2 closed: validateDocument (used by server ready & restart recovery) also blocks unlinked premises!
+  assert.throws(() => validateDocument(s.file, s.frozen), /开场前已定前提未关联开发项或约束：premise-keep_ui/);
+
+  // R5.1: validateDocument rejects invalid data-replaces with a nonexistent data-sources ref, and reports missing work ref without throwing TypeError.
+  const bogusReplace = page.replace(
+    'data-sources="premise-keep_ui"',
+    'data-replaces="premise-keep_ui" data-sources="decided-missing"'
+  );
+  writeFileSync(s.file, bogusReplace);
+  assert.throws(() => validateDocument(s.file, s.frozen), /missing reference decided-missing/);
+  const brokenWorkRef = page.replace('data-requirements="R1"', 'data-requirements="R_MISSING"');
+  writeFileSync(s.file, brokenWorkRef);
+  assert.throws(() => validateDocument(s.file, s.frozen), /missing reference R_MISSING/);
+
+  // R5.2: hiding the exact verbatim frozen premises card inside <template> while removing decision-contract markers still fails validateDocument and --existing!
+  const cardMatch = page.match(/<section id="pre-interview-premises"[\s\S]*?<\/section>/);
+  assert.ok(cardMatch);
+  const templateHidden = page
+    .replace(cardMatch[0], '<!--PREMISE_SLOT-->')
+    .replaceAll('data-decision-contract="v2"', '')
+    .replaceAll('data-interview-transcript="v2"', '')
+    .replaceAll('data-kind="decision"', 'data-legacy-decision="true"')
+    .replace('<!--PREMISE_SLOT-->', `<template>${cardMatch[0]}</template>`);
+  assert.ok(templateHidden.includes(cardMatch[0]));
+  writeFileSync(s.file, templateHidden);
+  assert.throws(() => validateDocument(s.file, s.frozen), /开场前已定前提与冻结记录不一致/);
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提与冻结记录不一致/);
+
+  // R5.2b: hiding all work items inside <template> (while premises stay visible) must fail validateDocument and --existing!
+  const hiddenWork = page.replace(/(<section\b[^>]*id="plan-view"[^>]*>)([\s\S]*?)(<\/section>)/, '$1<template>$2</template>$3');
+  assert.notEqual(hiddenWork, page);
+  writeFileSync(s.file, hiddenWork);
+  assert.throws(() => validateDocument(s.file, s.frozen), /文档缺少 work/);
+  await assert.rejects(s.assemble('--existing'), /文档缺少 work/);
+  // Direct validateTask(decisionsOnly + checkPremiseLinks) with 0 visible work items also rejects unlinked premises.
+  assert.equal(validateTask(hiddenWork, { decisionsOnly: true, checkPremiseLinks: true }).valid, false);
+  // Missing ID on an extra decision element returns clean InputError (422), never a TypeError.
+  const idlessDecision = page.replace('</main>', '<div data-kind="decision"><span data-field="question">Q</span><span data-field="answer">A</span></div></main>');
+  writeFileSync(s.file, idlessDecision);
+  assert.throws(() => validateDocument(s.file, s.frozen), err => err.code === 422 && /decision does not match/.test(err.message));
+
+  // M5: replacing a premise via data-replaces warns when confirmed core_ideas still cites the retired premise.
+  const replacedPage = page.replace(
+    'data-global="true" data-sources="premise-readonly_db"',
+    'data-global="true" data-replaces="premise-readonly_db" data-sources="decided-a"'
+  );
+  const replacedReport = validateTask(replacedPage, { handoff: true });
+  assert.deepEqual(replacedReport.errors, []);
+  assert.equal(replacedReport.valid, true);
+  assert.ok((replacedReport.warnings ?? []).some(w => w.includes('核心想法') && w.includes('premise-readonly_db')));
+
+  // Tampering with the rendered frozen premises card fails validateDocument on re-assembly.
+  writeFileSync(s.file, page.replace('绝不改写真机库', '随便改写原库'));
+  await assert.rejects(s.assemble('--existing'), /开场前已定前提与冻结记录不一致/);
 });

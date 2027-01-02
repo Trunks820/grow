@@ -16,7 +16,7 @@ import { getBlockingReviewSeverities } from './review-report.mjs';
 import { programIdentity } from './registry.mjs';
 import { getAdapter } from './adapters/index.mjs';
 import { reviewerConfigProblem } from './reviewer.mjs';
-import { checkExternalCommits, differencesFromReviewed, existedAtCommit, readCommitFiles, readGitPosition, readPackageAddedLines, readWorktreeSnapshot, scanCommitScope, scanOutOfScopeChanges, snapshotReviewedTree } from './git-watch.mjs';
+import { checkExternalCommits, differencesFromReviewed, existedAtCommit, readCommitFiles, readCommitTree, readGitPosition, readPackageAddedLines, readWorktreeSnapshot, scanCommitScope, scanOutOfScopeChanges, snapshotReviewedTree, treeMatchesExpectation } from './git-watch.mjs';
 import { EXECUTABLE_NOT_FOUND, infraErrorLabel, writeRunResult } from './adapters/base.mjs';
 import { buildQuestion, dispatchStillRunning, NEXT_COMMANDS } from './shell-api.mjs';
 import { checkDependencies, explainBlock, selectActivePack } from './schedule.mjs';
@@ -109,6 +109,9 @@ function packImplementers(ctx, pack, actual) {
 }
 
 export function pauseForReviewer(ctx, pack, reviewer, problem) {
+  if (pack.status !== 'REVIEW') {
+    throw new Error(`Pack ${pack.id} is not awaiting review (status: ${pack.status}). Check "grow-loop next" before pausing for reviewer.`);
+  }
   const gate = createGate(ALLOWED_GATE_REASONS.REVIEWER_INVALID, `${pack.id} 派不了审查：${problem}`, {
     recommended_action: 'retry',
     allowed_resume_actions: ['retry', 'switch_instance', 'abort']
@@ -766,23 +769,23 @@ function evidenceRequest(ctx, pack) {
 const unavailableEvidence = text => /^(?:待补证|没做|no_evidence\b)/i.test(text);
 
 function completionEvidence(note, ids) {
-  return note?.criterion_evidence
-    ? new Map(note.criterion_evidence.map(c => [c.id, c.text]))
-    : acceptanceEvidenceFromNote(note?.verification, ids);
+  if (!note?.criterion_evidence) return acceptanceEvidenceFromNote(note?.verification, ids);
+  const allowed = new Set(ids);
+  return new Map(note.criterion_evidence.filter(c => allowed.has(c.id)).map(c => [c.id, c.text]));
 }
 
 function evidenceAfterVerification(pack, def) {
   const ids = reviewedAcceptance(def).map(item => item.id);
   const entries = completionEvidence(pack.completion_note, ids);
   const supplied = acceptanceEvidenceFromNote(pack.evidence_note, ids);
-  const pending = new Map((pack.evidence_pending ?? []).map(item => [item.id, item]));
+  const pending = new Map((pack.evidence_pending ?? []).filter(item => ids.includes(item.id)).map(item => [item.id, item]));
   for (const [id, text] of entries) {
     if (!supplied.has(id) && !pending.has(id) && unavailableEvidence(text)) {
       pending.set(id, { id, note: text });
     }
   }
   if (pending.size) pack.evidence_pending = [...pending.values()];
-  return pending.size || pack.evidence_note || ids.some(id => !entries.has(id));
+  else delete pack.evidence_pending;
 }
 
 function captureTree(ctx, pack) {
@@ -794,12 +797,15 @@ function reverifyEvidence(ctx, pack) {
   pack.status = 'VERIFY';
   pack.review_changed_questions = true;
   pack.last_verify = null;
-  pack.evidence_pending = reviewedAcceptance(getPackDef(ctx.manifest, pack.id))
+  const pending = reviewedAcceptance(getPackDef(ctx.manifest, pack.id))
     .map(({ id }) => ({ id, note: '工作树已变化，重新核对当前版本证据' }));
+  if (pending.length) pack.evidence_pending = pending;
+  else delete pack.evidence_pending;
   delete pack.evidence_note;
   delete pack.completion_note;
   delete pack.prepared_run;
   delete pack.review_session;
+  if (pack.resolved_gates?.EXTERNAL_COMMIT) delete pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree;
   saveState(ctx.stateDir, ctx.state);
   return { outcome: 'reverify_required', pack_id: pack.id, next_command: NEXT_COMMANDS.verify };
 }
@@ -983,6 +989,7 @@ export function recordImplementOutcome(ctx, payload) {
   delete pack.evidence_note;
   delete pack.evidence_tree;
   delete pack.continue_pending;
+  if (pack.resolved_gates?.EXTERNAL_COMMIT) delete pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree;
   if (pack.last_verify) delete pack.last_verify.repair_undo;
   if (pack.last_review) delete pack.last_review.repair_undo;
 
@@ -1120,8 +1127,10 @@ export function recordVerifyOutcome(ctx, payload) {
   const summary = buildRedactor(config?.redaction?.extra_patterns || []).redactString(payload.summary || '');
 
   const skipReview = budgets.reviewMode === 'none' && !pack.evidence_pending && !pack.evidence_note;
-  if (payload.passed && !skipReview && evidenceAfterVerification(pack, getPackDef(ctx.manifest, pack.id))) {
+  if (payload.passed && !skipReview) {
+    evidenceAfterVerification(pack, getPackDef(ctx.manifest, pack.id));
     pack.evidence_tree = captureTree(ctx, pack);
+    if (pack.resolved_gates?.EXTERNAL_COMMIT) delete pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree;
   }
   pack.last_verify = {
     passed: Boolean(payload.passed),
@@ -1321,8 +1330,10 @@ function recordReviewResult(ctx, payload) {
   if (pack.review_changed_questions && pack.status !== 'REVIEW') {
     throw new Error('需求问题已变化，请先完成重新验证。');
   }
-  if (payload.reportPath && (pack.status !== 'REVIEW' ||
-    (payload.reviewRound !== undefined && payload.reviewRound !== pack.review_rounds + 1))) {
+  if (pack.status !== 'REVIEW') {
+    throw new Error(`Pack ${pack.id} is no longer awaiting this review (status: ${pack.status}). Check "grow-loop next" before recording a review.`);
+  }
+  if (payload.reportPath && payload.reviewRound !== undefined && payload.reviewRound !== pack.review_rounds + 1) {
     throw new Error(`Pack ${pack.id} is no longer awaiting this review. Check "grow-loop next" before recording a report.`);
   }
   const redactor = buildRedactor(config?.redaction?.extra_patterns || []);
@@ -1358,7 +1369,11 @@ function recordReviewResult(ctx, payload) {
   }
   const reviewedTree = captureTree(ctx, pack);
   const { executor, selfRunId } = completeSelfRun(ctx, pack, 'review', payload, 'completed', selfReviewer || reviewer);
-  if (pack.evidence_note && pack.evidence_tree && reviewedTree !== pack.evidence_tree) {
+  const approvedReviewTree = !pack.evidence_note
+    && pack.resolved_gates?.EXTERNAL_COMMIT?.base_commit === pack.base_commit
+    ? pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree : null;
+  const expectedTree = approvedReviewTree || pack.evidence_tree;
+  if (pack.evidence_tree && !treeMatchesExpectation(ctx, pack, getPackDef(ctx.manifest, pack.id), expectedTree, reviewedTree, payload.reportPath)) {
     return reverifyEvidence(ctx, pack);
   }
   const reviewerModel = registeredModel;
@@ -1478,6 +1493,7 @@ function recordReviewResult(ctx, payload) {
     pack.status = 'READY_TO_COMMIT';
     pack.passed_by = { kind: 'review', ...reviewMeta, tier, tier_round: tierRound, review_run_id: reviewRunId, implement_run_id: pack.last_run_id ?? null };
     pack.reviewed_tree = reviewedTree;
+    if (pack.resolved_gates?.EXTERNAL_COMMIT) delete pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree;
     saveState(stateDir, state);
     return {
       outcome: 'review_passed',
@@ -1490,6 +1506,7 @@ function recordReviewResult(ctx, payload) {
   if (missing.length) {
     pack.evidence_pending = missing;
     pack.evidence_tree = reviewedTree;
+    if (pack.resolved_gates?.EXTERNAL_COMMIT) delete pack.resolved_gates.EXTERNAL_COMMIT.approved_review_tree;
     if (!blocking.length) return requestEvidence(ctx, pack, budgets);
   }
   // What the failed review changes from here on, so withdrawing all its blocking findings can undo it.
@@ -1916,6 +1933,7 @@ export function resumeFromGate(ctx, { packId, action, decision, instance }) {
   const at = new Date().toISOString();
   const questions = prevGate?.questions?.length ? { questions: redactor.redactValue(prevGate.questions) } : {};
   let approvedPosition = null;
+  let approvedReviewTree = null;
   if (gateReason === ALLOWED_GATE_REASONS.OUT_OF_SCOPE_CHANGE) {
     if (!prevGate.allowed_resume_actions.includes(act)) {
       throw outOfScopeGateError(ctx, pack, `请为 OUT_OF_SCOPE_CHANGE 选择 --action ${prevGate.allowed_resume_actions.join('、')} 中的一项。`);
@@ -1962,6 +1980,31 @@ export function resumeFromGate(ctx, { packId, action, decision, instance }) {
       }
       approvedPosition = readGitPosition(state.repo_dir);
       if (!approvedPosition) throw new Error('Git HEAD is unavailable. Restore access to Git before approving the external commits.');
+      if (prevGate.head && approvedPosition.head !== prevGate.head) {
+        pack.status = prevGate.resume_status;
+        pack.gate = prevGate.prior_gate ?? null;
+        const refreshed = checkExternalCommits(ctx, pack, packDef);
+        if (refreshed?.status === 'blocked') {
+          throw new Error('Git HEAD 在暂停期间又发生了变化，外部提交清单已更新；请运行 grow-loop next 核对最新外部提交后再批准。');
+        }
+        if (refreshed?.status === 'skipped') {
+          pack.status = 'PAUSED_FOR_HUMAN';
+          pack.gate = prevGate;
+          throw new Error(`Git HEAD 在暂停期间又发生了变化，且重新扫描外部提交失败（${refreshed.message}）；原门禁已保留，请排除 Git 故障后重试。`);
+        }
+        if (approvedPosition.head === pack.base_commit) {
+          saveState(stateDir, state);
+          throw new Error('Git HEAD 已回退至本包基线提交，原外部提交门禁已解除；请运行 grow-loop next 继续。');
+        }
+        // Never overwrite prevGate.head with an unscanned or non-conflicting HEAD using stale commit details.
+        pack.status = 'PAUSED_FOR_HUMAN';
+        pack.gate = prevGate;
+        throw new Error('Git HEAD 在暂停期间已偏离原外部提交且无法与原冲突清单对齐；原门禁已保留，请核对分支/提交历史后重试或中止。');
+      }
+      if (prevGate.resume_status === 'REVIEW' && pack.evidence_tree && !pack.evidence_note) {
+        approvedReviewTree = readCommitTree(state.repo_dir, approvedPosition.head);
+        if (!approvedReviewTree) throw new Error('Git 提交树读取失败，请检查仓库状态后重试。');
+      }
     }
   }
 
@@ -2103,7 +2146,11 @@ export function resumeFromGate(ctx, { packId, action, decision, instance }) {
       }),
       ...(prevGate.question_scope && { question_scope: prevGate.question_scope }),
       decision: redactor.redactString(decision || ''),
-      ...(approvedPosition && { base_commit: approvedPosition.head, base_branch: approvedPosition.branch }),
+      ...(approvedPosition && {
+        base_commit: approvedPosition.head,
+        base_branch: approvedPosition.branch,
+        ...(approvedReviewTree && { approved_review_tree: approvedReviewTree })
+      }),
       ...questions
     };
   }

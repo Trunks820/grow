@@ -210,13 +210,24 @@ textarea:focus-visible {
 .phase,
 .work-item,
 .constraint,
-.chapter {
+.chapter,
+.premises-card {
   padding: 18px 21px;
   margin: 12px 0;
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: 12px;
   min-width: 0;
+}
+.premises-card ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.premises-card li {
+  margin: 8px 0;
+}
+.premises-card li p {
+  margin: 0 0 4px;
 }
 .pending-list {
   margin: 0;
@@ -674,6 +685,20 @@ li {
       const unassigned = items.filter(x => x.dataset.kind === 'question' && !assigned.has(x.id)).map(x => x.id);
       if (unassigned.length) {
         errors.push(`待定问题未关联开发项：${unassigned.join('、')}。请在对应工作包上加 data-questions="${unassigned.join(' ')}"。`);
+      }
+    }
+    const premises = items.filter(x => x.dataset.kind === 'decision' && x.dataset.origin === 'premise');
+    if (premises.length && work.length > 0 && !errors.length) {
+      const retired = new Set(items.flatMap(x => split(x.dataset.replaces)));
+      const linked = new Set();
+      for (const w of work) {
+        const s = scopeFor(w, { index, criteria, work });
+        for (const d of s.decisions) linked.add(d.id);
+        for (const c of s.constraints) for (const id of split(c.dataset.sources)) linked.add(id);
+      }
+      const unlinked = premises.map(x => x.id).filter(id => !linked.has(id) && !retired.has(id));
+      if (unlinked.length) {
+        errors.push(`开场前已定前提未关联开发项或约束：${unlinked.join('、')}。请在对应需求、约束、验收上加 data-sources，或在工作包上加 data-decisions。`);
       }
     }
     return { errors: [...new Set(errors)], index, revision, requirements, criteria, work };

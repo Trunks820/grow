@@ -9,7 +9,7 @@ import { validateDocument } from './document.mjs';
 import { ideasCard as frozenIdeasCard } from './ideas.mjs';
 import { readTaskHtml } from './read-task.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { CORE_IDEAS_NODE, renderChapter, expectedDecisionsForTree, expectedSourceNodesForTree } from './render-chapter.mjs';
+import { CORE_IDEAS_NODE, renderChapter, expectedDecisionsForTree, expectedSourceNodesForTree, premisesCard } from './render-chapter.mjs';
 import { hasHtmlDecisionContract, taskDefinitions, validateTask } from './validate-task.mjs';
 
 const escape = value =>
@@ -30,11 +30,13 @@ const questionId = id =>
 // Confirmed answers as the chapter transcript shows them, keyed by their decision ID.
 const frozenDecisions = tree => expectedDecisionsForTree(tree);
 // The user's chosen labels and own words. A feeling word inside them is the user's, not a vague criterion.
-export const userWords = tree =>
-  (tree?.nodes ?? []).flatMap(node => node.answer ? [
+export const userWords = tree => [
+  ...(tree?.nodes ?? []).flatMap(node => node.answer ? [
     ...(node.answer.option_ids ?? []).map(id => node.options?.find(option => option.id === id)?.label),
     node.answer.text
-  ] : []).filter(text => typeof text === 'string' && text.trim().length > 1);
+  ] : []),
+  ...(tree?.premises ?? []).flatMap(item => [item.title, item.detail])
+].filter(text => typeof text === 'string' && text.trim().length > 1);
 // Dates on the page follow the clock of the machine that wrote the plan, with its UTC offset.
 export function localStamp(date) {
   const pad = n => String(n).padStart(2, '0');
@@ -161,7 +163,10 @@ export function composeDocument(status, parts, { preview = false, tree = null, f
   const designPart = design?.html ?? pending;
   const ideasCard = designPart.match(/<section\b[^>]*\bdata-kind=(["']?)ideas\1[\s>][^>]*>?[\s\S]*?<\/section>/)?.[0] ?? '';
   if (tree?.core_ideas && ideasCard) throw Error('核心想法由冻结记录生成，请移除手写卡片');
+  if (tree?.premises?.length && /\bdata-premises-record\b/.test(designPart))
+    throw Error('开场前提由冻结记录生成，请移除手写卡片');
   const designHtml = (tree?.core_ideas ? frozenIdeasCard(tree) : ideasCard) +
+    (tree?.premises?.length ? premisesCard(tree) : '') +
     chapterHtml + designPart.replace(ideasCard, '');
   const plan = views.get('plan')?.html ?? pending;
   const acceptance = acceptanceTable(views.get('acceptance')?.html ?? pending);
@@ -235,15 +240,19 @@ function validateHandoff(file, tree, jobId) {
   ]);
   const expectedDecisions = frozenDecisions(tree);
   const hasDecisionContract = hasHtmlDecisionContract(html);
+  const requiredDecisionIds = hasDecisionContract
+    ? new Set(expectedDecisions.keys())
+    : new Set([...expectedDecisions.keys()].filter(id => id.startsWith('premise-')));
   const report = validateTask(html, {
     handoff: true,
     expectedQuestions,
     expectedDecisions,
     userWords: userWords(tree),
-    requiredDecisionIds: hasDecisionContract ? new Set(expectedDecisions.keys()) : new Set(),
+    requiredDecisionIds,
     requiredSourceNodes: hasDecisionContract ? expectedSourceNodesForTree(tree) : null
   });
   if (!report.valid) throw Error(report.errors.join('；'));
+  if (!report.packs?.length) throw Error('文档缺少有效开发项（work/phase），无法导出交接清单。');
   const approved = tree.core_ideas
     ? tree.core_ideas.confirmed
     : isConfirmed(tree.nodes.find(n => n.id === CORE_IDEAS_NODE));

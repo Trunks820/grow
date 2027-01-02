@@ -43,9 +43,45 @@ function fixture(t) {
         const {method,id} = JSON.parse(line);
         log(method);
         const result = method === 'initialize' ? {protocolVersion:mode==='old'?2:1,agentCapabilities:{}}
-          : method === 'session/new' ? {sessionId:'S',modes:mode==='readonly'
-            ? {currentModeId:'read-only',availableModes:[{id:'read-only'}]}:undefined} : null;
+          : method === 'session/new' ? (['rpc-unsupported','rpc-badmodel','rpc-generic','rpc-data-false','rpc-model-token','rpc-model-unknown','rpc-not-impl','rpc-perm','rpc-denied','rpc-access-underscore','rpc-eacces','rpc-403code','rpc-429code','rpc-401'].includes(mode) ? null : {
+            sessionId:'S',
+            modes:mode==='readonly' ? {currentModeId:'read-only',availableModes:[{id:'read-only'}]} : undefined,
+            configOptions:mode==='config-reject' ? [{id:'m',category:'model',type:'select',currentValue:'default',options:[{value:'default'},{value:'custom-model'}]}] : undefined
+          })
+          : method === 'session/set_config_option' && mode === 'config-reject' ? {
+            configOptions:[{id:'m',category:'model',type:'select',currentValue:'default',options:[{value:'default'},{value:'custom-model'}]}]
+          } : null;
         if (result) console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+        else if (method === 'session/new' && mode === 'rpc-unsupported')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}}));
+        else if (method === 'session/new' && mode === 'rpc-badmodel')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32602,message:'unsupported model'}}));
+        else if (method === 'session/new' && mode === 'rpc-generic')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'backend rejected'}}));
+        else if (method === 'session/new' && mode === 'rpc-data-false')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'backend rejected',data:{unsupported:false}}}));
+        else if (method === 'session/new' && mode === 'rpc-model-token')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'Model request failed: invalid access token'}}));
+        else if (method === 'session/new' && mode === 'rpc-model-unknown')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'Model provider returned an unknown error'}}));
+        else if (method === 'session/new' && mode === 'rpc-not-impl')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'not implemented'}}));
+        else if (method === 'session/new' && mode === 'rpc-perm')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'403 workspace permission denied'}}));
+        else if (method === 'session/new' && mode === 'rpc-denied')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'Access is denied.'}}));
+        else if (method === 'session/new' && mode === 'rpc-access-underscore')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32602,message:'ACCESS_DENIED'}}));
+        else if (method === 'session/new' && mode === 'rpc-eacces')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'EACCES: 拒绝访问'}}));
+        else if (method === 'session/new' && mode === 'rpc-403code')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:403,message:'Request rejected'}}));
+        else if (method === 'session/new' && mode === 'rpc-429code')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:429,message:'Too Many Requests'}}));
+        else if (method === 'session/new' && mode === 'rpc-401')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'401 Unauthorized: missing credential'}}));
+        else if (method === 'session/prompt' && mode === 'rpc-prompt')
+          console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32099,message:'prompt rejected'}}));
         else if (method === 'session/prompt') process.exit(0);
       });
     } else {
@@ -120,8 +156,38 @@ test('negotiate before sending, fall back only before a prompt and never replay 
   const {calls,invoke}=fixture(t);
   assert.equal((await invoke('old','implement')).text,'answer');
   assert.deepEqual(calls(),['initialize','implement']);
+  assert.equal((await invoke('rpc-unsupported','implement')).text,'answer');
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','implement']);
+  assert.equal((await invoke('rpc-badmodel','implement')).text,'answer');
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','implement']);
+  assert.equal((await invoke('success','implement',{model:'custom-model'})).text,'answer');
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','implement']);
+  await assert.rejects(invoke('success','implement',{model:'custom-model',transport:'acp'}),{agentCode:'ACP_CONFIG'});
+  // Refused config change, unrecognized RPC errors, permission/auth/quota denials all fail closed without fallback.
+  await assert.rejects(invoke('config-reject','implement',{model:'custom-model'}),{agentCode:'ACP_CONFIG'});
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','session/set_config_option']);
+  await assert.rejects(invoke('rpc-generic','implement'),{agentCode:'ACP_RPC'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-data-false','implement'),{agentCode:'ACP_RPC'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-model-token','implement'),{code:'cli_auth'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-model-unknown','implement'),{agentCode:'ACP_RPC'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-not-impl','implement'),{agentCode:'ACP_RPC'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  for (const permMode of ['rpc-perm','rpc-denied','rpc-access-underscore','rpc-eacces','rpc-403code']) {
+    await assert.rejects(invoke(permMode,'implement'),{code:'cli_permission'});
+    assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  }
+  await assert.rejects(invoke('rpc-429code','implement'),{code:'cli_quota'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-401','implement'),{code:'cli_auth'});
+  assert.deepEqual(calls().slice(-2),['initialize','session/new']);
+  await assert.rejects(invoke('rpc-prompt','implement'),{agentCode:'ACP_RPC'});
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','session/prompt']);
   await assert.rejects(invoke('broken','implement'),{code:'cli_failed'});
-  assert.deepEqual(calls(),['initialize','implement','initialize','session/new','session/prompt']);
+  assert.deepEqual(calls().slice(-3),['initialize','session/new','session/prompt']);
   assert.equal((await invoke('success','review')).text,'answer');
   assert.equal(calls().at(-1),'review');
 });
